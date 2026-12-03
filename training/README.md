@@ -21,7 +21,8 @@ motion CSV ──► motion .npz ──► train (hours) ──► export ──
 | `rokoko_to_t1.py` | laptop | Records a Rokoko suit take and turns it into a T1 motion CSV ([section 3](#3-our-own-motions)). |
 | `lindy_sim2sim.py` | laptop | `check` gives a pass/fail without opening a window. `watch` opens a MuJoCo window. |
 | `lindy_mj_train.py` | any PC (CPU) | The same training in MuJoCo, no NVIDIA GPU needed. See [section 1b](#1b-train-in-mujoco-on-any-pc-cpu-only). |
-| `lindy_follow.py` | any PC (CPU) | A general policy follows your suit live in MuJoCo. See [section 1c](#1c-a-general-policy-that-follows-you). |
+| `lindy_follow.py` | any PC (CPU) | Pass/fail for a general policy fed a motion or a take frame by frame, as live. See [section 1c](#1c-a-general-policy-that-follows-you). |
+| `lindy_live.py` | laptop (`--sim`) / Lindy | A general policy follows your suit live, in MuJoCo or on the robot. See [section 1c](#1c-a-general-policy-that-follows-you). |
 | `lindy_deploy.py` | Lindy | Runs a checked policy on the real robot through booster_deploy. See [section 4](#4-on-lindy). |
 
 **What this is and isn't.** BeyondMimic trains **one policy per motion**: the T1 dance, a punch combo, and so on. It is the first real step: the same Isaac Lab setup, robot model, motor limits, MuJoCo check and deploy path are what the live "Real Steel" shadowing needs. Live shadowing itself needs a general tracker trained on thousands of motions. That is the next stage, and it builds on this.
@@ -95,12 +96,15 @@ python training/lindy_mj_train.py train general                     # one policy
 python training/lindy_mj_train.py export general                    # -> training/policies/general/
 python training/lindy_follow.py motion training/policies/general held_out.npz   # pass/fail on a motion it never saw
 python training/lindy_follow.py take training/policies/general takes/new.jsonl  # a recorded take, as if live
-python training/lindy_follow.py suit training/policies/general      # you, live, in a MuJoCo window
+python training/lindy_live.py training/policies/general --sim       # you, live, in a MuJoCo window
 ```
+
+A pass in `lindy_follow.py` writes `follow_check.json` into the policy folder. `lindy_live.py` refuses a
+policy without a passing, unchanged one. On Lindy, see [section 4](#4-on-lindy).
 
 - In training, each episode starts at a random point of a random motion, more often where the policy
   falls (booster_train's adaptive sampling, across the whole library).
-- `lindy_follow.py` retargets the suit frame by frame (`rokoko_to_t1.py`'s IK, about 1.3 ms a frame) after
+- `live_suit.py` retargets the suit frame by frame (`rokoko_to_t1.py`'s IK, about 1.3 ms a frame) after
   a 1 s calibration standing still and straight. Target joint speeds are differences to the previous frame:
   nothing looks ahead, exactly as live. Lindy starts from Booster's standing pose, as booster_deploy does.
 - Proof the live path is right: Booster's trained dance policy, fed its dance frame by frame this way, from
@@ -114,8 +118,7 @@ python training/lindy_follow.py suit training/policies/general      # you, live,
 reaching, punching, kicking, the moves you will actually do. A policy only follows moves like the ones it
 trained on. It also needs far more training than one motion. On a CPU, start with a small library of your
 own takes and grow it. This is the stage where running the physics on the GPU (the GTX 1650) pays off;
-that port is not written yet. The live suit mode drives the MuJoCo robot only: driving the real Lindy from
-the suit is not written yet.
+that port is not written yet.
 
 ## 2. On the borrowed NVIDIA PC
 
@@ -260,6 +263,29 @@ python3 training/lindy_deploy.py training/policies/t1_dance               # ours
 2. Press **X** on the remote (or `x` in the terminal): Lindy goes to Custom mode and moves to Booster's prepare pose over 1 s.
 3. Press **A** (or `r`): the policy plays the motion, then holds the last frame for 2 s.
 4. At the end, or on **Ctrl-C**, Booster's Walking mode takes over again.
+
+### Following your suit live
+
+`lindy_live.py` runs a general policy (section 1c) with the target taken live from the suit instead of a
+motion file: the same booster_deploy flow and the same safety stops as `lindy_deploy.py`. Rehearse with
+`--sim` on the laptop first; it runs the exact same policy code in booster_deploy's MuJoCo.
+
+In Rokoko Studio, send the Custom stream (JSON, port 14043) to Lindy's IP address. Then on Lindy:
+
+```bash
+source /opt/booster/BoosterRos2Interface/install/setup.bash
+python3 training/lindy_live.py training/policies/general --seconds 10   # first runs: hands back after 10 s
+```
+
+1. Type `yes` at the safety prompt.
+2. Stand still and straight, feet flat, facing the way Lindy faces; press Enter: 1 s calibration.
+3. Press **X** (or `x`): Custom mode, prepare pose. Stand the way you calibrated, then press **A** (or `r`).
+4. Lindy follows you. Ctrl-C, `--seconds`, or the suit stream missing for 0.25 s hands back to Walking mode.
+   Tilt over 0.6 rad, lost robot state, or the trunk more than 60° off your pose: Damping mode at once.
+
+Not verified yet: nothing here has run on Lindy. The live retargeting runs in the policy's 50 Hz loop
+(about 1.3 ms a frame on the cloud CPU; the robot's CPU is untested). Delay from suit to robot adds to
+what the policy saw in training.
 
 Start with Booster's own dance, which is the known-good policy, then ours, both with `--seconds 5` first.
 

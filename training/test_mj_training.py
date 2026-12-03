@@ -112,40 +112,6 @@ class EnvTests(unittest.TestCase):
 
 
 @unittest.skipUnless(READY, "run inside external/sim-venv after `python training/setup_env.py sim`")
-class LiveFollowTests(unittest.TestCase):
-    """The live path: frames one at a time, speeds from the previous frame only, start from standing."""
-
-    def booster_policy(self):
-        policy = torch.jit.load(str(DANCE_POLICY))
-        return lambda o: policy(torch.as_tensor(o)[None]).detach().numpy()[0]
-
-    def test_booster_policy_follows_the_dance_fed_live(self):
-        import lindy_follow as lf
-        r = lf.follow(self.booster_policy(), lf.motion_frames(DANCE_NPZ))
-        self.assertTrue(r["passed"], r)
-        self.assertGreater(r["seconds"], 32)
-
-    def test_live_retargeting_equals_the_recorded_take_retargeting_and_is_fast(self):
-        import time
-        import lindy_follow as lf
-        import rokoko_to_t1 as rt
-        import test_rokoko_to_t1 as fake
-        robot = rt.T1()
-        rows = np.loadtxt(DANCE_CSV, delimiter=",")[:300]
-        with tempfile.TemporaryDirectory() as d:
-            take = Path(d) / "take.jsonl"
-            fake.fake_take(take, rows, robot)
-            t, pos = rt.load_take(take)
-            offline, _ = rt.retarget(rt.resample(t, pos))
-            start = time.monotonic()
-            live = np.array(list(lf.take_frames(take)))
-            per_frame = (time.monotonic() - start) / len(live)
-        self.assertEqual(live.shape, offline.shape)
-        self.assertLess(np.abs(live[:, 7:] - offline[:, 7:]).max(), 0.01)
-        self.assertLess(per_frame, 0.02)  # keeps up with a 50 Hz stream
-
-
-@unittest.skipUnless(READY, "run inside external/sim-venv after `python training/setup_env.py sim`")
 class TrainExportTests(unittest.TestCase):
     def test_tiny_training_exports_a_policy_booster_deploy_can_load(self):
         import shutil

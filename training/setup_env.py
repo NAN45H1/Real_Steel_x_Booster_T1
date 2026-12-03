@@ -213,14 +213,16 @@ def setup_sim():
 def setup_robot():
     """booster_deploy as its README says: a venv with its requirements; ROS 2 comes from the robot."""
     EXTERNAL.mkdir(exist_ok=True)
-    say("Booster's deploy code")
+    say("Booster's deploy code, and the T1 model the live suit retargeting uses (lindy_live.py)")
     deploy = booster("booster_deploy")
+    booster("booster_assets")
     say("Python environment for running policies on Lindy: " + str(ROBOT_VENV))
     py = make_venv(ROBOT_VENV)
     pip(py, "-r", deploy / "requirements.txt")
     say("Done. Before each run, load Booster's ROS 2 interface:\n"
         "     source /opt/booster/BoosterRos2Interface/install/setup.bash\n"
-        "     python3 training/lindy_deploy.py --seconds 5")
+        "     python3 training/lindy_deploy.py --seconds 5\n"
+        "     python3 training/lindy_live.py training/policies/<general> --seconds 10")
 
 
 def setup_gpu():

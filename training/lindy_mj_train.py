@@ -13,7 +13,7 @@ A general policy (it learns to follow whatever target pose it is given, so it ca
     python training/lindy_mj_train.py train general
     python training/lindy_mj_train.py export general
     python training/lindy_follow.py motion training/policies/general held_out.npz      # a motion it never saw
-    python training/lindy_follow.py suit training/policies/general                     # you, live, in MuJoCo
+    python training/lindy_live.py training/policies/general --sim                      # you, live, in MuJoCo
 
 The environment (mj_env.py) is booster_train's BeyondMimic T1 task ported to MuJoCo, with the same
 observation and action layout, so an exported policy runs in booster_deploy and on the robot exactly like
@@ -217,7 +217,7 @@ def cmd_export(args):
         print("Check it:  python training/lindy_sim2sim.py check %s" % rel)
     else:
         print("Check it on a motion it never saw:  python training/lindy_follow.py motion %s <clip.npz>\n"
-              "Follow your suit in MuJoCo:  python training/lindy_follow.py suit %s" % (rel, rel))
+              "Follow your suit in MuJoCo:  python training/lindy_live.py %s --sim" % (rel, rel))
 
 
 def main(argv=None):
