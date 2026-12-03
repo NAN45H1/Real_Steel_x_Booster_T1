@@ -274,5 +274,6 @@ Booster's controller only lets us steer the arms while it balances. For whole-bo
 
 - **NVIDIA RTX PC, 16 GB+:** `python training/setup_env.py gpu`, then `lindy_train.py motion` / `train` / `export`. This trains BeyondMimic motion tracking with Booster's own T1 task.
 - **This laptop, CPU only:** `python training/setup_env.py sim`, then `lindy_sim2sim.py check` / `watch` runs a policy in MuJoCo. Booster's own trained T1 dance passes this check today.
+- **Any PC without an RTX card:** `lindy_mj_train.py motion` / `train` / `export` trains the same task in MuJoCo on the CPU. Slower, but the policy is identical in format.
 
 Running a trained policy on the real robot isn't written yet. It will go through Booster's booster_deploy, on the gantry first.

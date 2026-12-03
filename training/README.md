@@ -19,6 +19,7 @@ motion CSV ──► motion .npz ──► train (hours) ──► export ──
 | `setup_env.py sim` / `gpu` | laptop / NVIDIA PC | Installs everything into `external/`. Safe to re-run. |
 | `lindy_train.py` | NVIDIA PC | Converts a motion, trains, and exports the policy to `training/policies/<name>/`. |
 | `lindy_sim2sim.py` | laptop | `check` gives a pass/fail without opening a window. `watch` opens a MuJoCo window. |
+| `lindy_mj_train.py` | any PC (CPU) | The same training in MuJoCo, no NVIDIA GPU needed. See [section 1b](#1b-train-in-mujoco-on-any-pc-cpu-only). |
 
 **What this is and isn't.** BeyondMimic trains **one policy per motion**: the T1 dance, a punch combo, and so on. It is the first real step: the same Isaac Lab setup, robot model, motor limits, MuJoCo check and deploy path are what the live "Real Steel" shadowing needs. Live shadowing itself needs a general tracker trained on thousands of motions. That is the next stage, and it builds on this.
 
@@ -43,6 +44,38 @@ Result : PASS, stayed up through the whole motion in MuJoCo
 A policy fails if it falls, if Booster's safety stop fires (trunk more than 60° off the motion), or if its joints are on average more than 0.2 rad off the motion. A policy that just stands still fails within 2 s.
 
 In `watch`, the solid robot is the physics simulation and the see-through robot is the motion it should follow. Space pauses.
+
+## 1b. Train in MuJoCo on any PC (CPU only)
+
+For when there is no RTX PC (a GTX 1650 can't run Isaac Sim). `mj_env.py` is booster_train's T1
+BeyondMimic task ported to MuJoCo: same observation, action scale, PD gains, 50 Hz policy, rewards,
+terminations, start-state noise, pushes, friction/mass randomisation and actuator delay. So a policy
+trained here is loaded by booster_deploy, `lindy_sim2sim.py` and the robot exactly like an Isaac Lab one.
+Proof: Booster's own Isaac-trained `t1_dance.pt` dances the whole 33 s in this env (0.07 rad average joint
+error). PPO is stable-baselines3's, one simulation per CPU core.
+
+```powershell
+python training/setup_env.py sim                                     # adds stable-baselines3 + gymnasium
+python training/lindy_mj_train.py motion boxing_t1.csv --name boxing  # 50 fps T1 CSV -> training/motions/boxing.npz
+python training/lindy_mj_train.py play boxing                         # watch the motion itself (no physics)
+python training/lindy_mj_train.py train boxing                        # Ctrl+C stops and saves; --resume continues
+python training/lindy_mj_train.py export boxing                       # -> training/policies/boxing/
+python training/lindy_sim2sim.py check training/policies/boxing       # pass/fail in booster_deploy's MuJoCo
+```
+
+- A checkpoint is saved every 1M steps in `training/logs/mj/<name>/`; `export` takes the newest.
+- `ep_rew_mean` going up and `ep_len_mean` getting longer (up to 500 = 10 s) mean it is learning.
+- `check` runs booster_deploy's MuJoCo setup (0.002 s physics instead of training's 0.005 s), so it still
+  catches a policy that only works in the exact simulator it was trained in.
+- Tests: `external/sim-venv/bin/python -m unittest training/test_mj_training.py`.
+
+**Speed, honestly.** About 1,400 env steps/s on 4 cores (measured in the cloud); a laptop with more cores
+scales roughly per core. Isaac Lab on an RTX card is far faster. How many steps a clip needs
+in MuJoCo is not measured yet: expect overnight runs for a short clip, and train a few seconds of a motion
+(cut the CSV) before a whole 35 s take. The GPU is not used.
+
+What is simpler than booster_train: the critic sees the same observation as the policy (no privileged
+critic), start-frame sampling learns per process, the floor is flat, and there is no undesired-contact term.
 
 ## 2. On the borrowed NVIDIA PC
 

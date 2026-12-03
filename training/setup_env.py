@@ -31,7 +31,8 @@ ISAACSIM = "isaacsim[all,extscache]==5.1.0"
 NVIDIA_INDEX = "https://pypi.nvidia.com"
 TORCH_GPU = ["torch==2.7.0", "torchvision==0.22.0", "--index-url", "https://download.pytorch.org/whl/cu128"]
 TORCH_CPU = ["torch==2.9.1", "--index-url", "https://download.pytorch.org/whl/cpu"]
-SIM_PACKAGES = ["numpy", "mujoco==3.3.7", "scipy", "pyyaml", "onnxruntime"]  # booster_deploy's list, minus the robot-only evdev
+SIM_PACKAGES = ["numpy", "mujoco==3.3.7", "scipy", "pyyaml", "onnxruntime",  # booster_deploy's list, minus evdev
+                "stable-baselines3==2.9.2", "gymnasium==1.4.0"]               # MuJoCo training (lindy_mj_train.py)
 NO_RT_CORES = re.compile(r"\b(A100|A800|A30|H100|H800|H200|GH200|B100|B200|B300|V100|P100)\b")
 
 
@@ -203,7 +204,8 @@ def setup_sim():
         pip(py, "-e", assets)
     say("Done. Try Booster's own trained T1 dance:\n"
         "     python training/lindy_sim2sim.py check\n"
-        "     python training/lindy_sim2sim.py watch")
+        "     python training/lindy_sim2sim.py watch\n"
+        "    Train on this PC's CPU:  python training/lindy_mj_train.py motion <csv>   (see training/README.md)")
 
 
 def setup_gpu():
