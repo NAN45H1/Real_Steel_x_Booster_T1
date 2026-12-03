@@ -8,9 +8,11 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
+import lindy_deploy as deploy
 import lindy_sim2sim as sim
 import lindy_train as train
 import setup_env
@@ -152,6 +154,80 @@ class Sim2SimHelperTests(unittest.TestCase):
                 sim.find_policy(d)
 
 
+class DeployTests(unittest.TestCase):
+    """lindy_deploy's checks that need no robot."""
+
+    def make_checked_folder(self, d, passed=True):
+        Path(d, "policy.pt").write_bytes(b"policy")
+        Path(d, "motion.npz").write_bytes(b"motion")
+        sim.write_check_record(d, Path(d, "policy.pt"), Path(d, "motion.npz"), {"passed": passed})
+
+    def test_checked_policy_is_approved(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.make_checked_folder(d)
+            self.assertEqual(deploy.approved_policy(d), (Path(d, "policy.pt"), Path(d, "motion.npz")))
+
+    def test_unchecked_failed_or_changed_policy_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "policy.pt").write_bytes(b"policy")
+            Path(d, "motion.npz").write_bytes(b"motion")
+            with self.assertRaisesRegex(SystemExit, "not been checked"):
+                deploy.approved_policy(d)
+            self.make_checked_folder(d, passed=False)
+            with self.assertRaisesRegex(SystemExit, "failed"):
+                deploy.approved_policy(d)
+            self.make_checked_folder(d)
+            Path(d, "motion.npz").write_bytes(b"another motion")
+            with self.assertRaisesRegex(SystemExit, "changed"):
+                deploy.approved_policy(d)
+
+    def test_safety_problem(self):
+        self.assertIsNone(deploy.safety_problem((0.2, -0.3, 2.0), 0.01))  # yaw doesn't matter
+        self.assertIn("tilting", deploy.safety_problem((0.0, 0.7, 0.0), 0.01))
+        self.assertIn("tilting", deploy.safety_problem((-0.7, 0.0, 0.0), 0.01))
+        self.assertIn("lost robot state", deploy.safety_problem((0.0, 0.0, 0.0), 0.6))
+
+    def test_limits_cover_the_23_joints_and_leave_room(self):
+        lo, hi = deploy.limit_bounds()
+        self.assertEqual(len(lo), deploy.T1_JOINTS)
+        self.assertTrue(all(a < b for a, b in zip(lo, hi)))
+
+    def test_watchdog_stops_a_tilting_robot_into_damping(self):
+        import logging
+        import threading
+
+        class FakePortal:  # the parts of booster_deploy's BoosterRobotPortal the watchdog uses
+            def __init__(self, cfg):
+                self.exit_event = threading.Event()
+                self.logger = logging.getLogger("test")
+                self.inference_process = None
+                self._safety_abort = False
+                self.states = []
+
+            def _low_state_handler(self, msg):
+                self.states.append(msg)
+
+        class Msg:
+            def __init__(self, rpy, joints=23):
+                self.imu_state = type("Imu", (), {"rpy": rpy})()
+                self.motor_state_serial = [None] * joints
+
+        portal = deploy.lindy_portal_class(FakePortal)(None)
+        portal._low_state_handler(Msg((0.0, 0.1, 0.0)))
+        portal.inference_process = object()  # policy running: watchdog armed
+        time.sleep(0.05)
+        self.assertFalse(portal.exit_event.is_set())
+        portal._low_state_handler(Msg((0.0, 0.8, 0.0)))
+        self.assertTrue(portal.exit_event.wait(1.0))
+        self.assertTrue(portal._safety_abort)
+        self.assertIn("tilting", portal.stop_reason)
+
+        wrong = deploy.lindy_portal_class(FakePortal)(None)
+        wrong._low_state_handler(Msg((0.0, 0.0, 0.0), joints=31))
+        self.assertTrue(wrong._safety_abort)
+        self.assertEqual(wrong.states, [])
+
+
 @unittest.skipUnless(sim.venv_python(sim.SIM_VENV).exists() and sim.DEPLOY.exists(),
                      "run `python training/setup_env.py sim` first")
 class Sim2SimRunTests(unittest.TestCase):
@@ -179,8 +255,31 @@ class Sim2SimRunTests(unittest.TestCase):
             src = sim.BEYOND_MIMIC / "robots" / "t1" / "motions" / "t1_dance.npz"
             Path(d, "motion.npz").write_bytes(src.read_bytes())
             r = self.run_check(d)
+            record = json.loads(Path(d, "check.json").read_text())
+            self.assertFalse(record["passed"])
+            with self.assertRaises(SystemExit):  # and lindy_deploy refuses it
+                deploy.approved_policy(d)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("FAIL", r.stdout)
+
+    def run_deploy_policy_in_mujoco(self, seconds):
+        """lindy_deploy's policy (joint limits, hold, clean stop) through `check` in MuJoCo."""
+        code = ("import sys; sys.path.insert(0, %r)\n"
+                "import lindy_deploy, lindy_sim2sim as sim\n"
+                "r = sim.check(lindy_deploy.make_task(None, None, %r))\n"
+                "sim.report('lindy_deploy', r)\n"
+                "sys.exit(0 if r['passed'] else 1)\n" % (str(HERE), seconds))
+        return subprocess.run([str(sim.venv_python(sim.SIM_VENV)), "-c", code],
+                              capture_output=True, text=True, timeout=300)
+
+    def test_deploy_policy_passes_the_whole_dance(self):
+        r = self.run_deploy_policy_in_mujoco(None)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_deploy_policy_plays_only_the_first_seconds(self):
+        r = self.run_deploy_policy_in_mujoco(5.0)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("250 frames, 5.0 s", r.stdout)
 
 
 if __name__ == "__main__":

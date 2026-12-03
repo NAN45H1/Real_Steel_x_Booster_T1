@@ -2,6 +2,7 @@
 
     python training/setup_env.py sim   # this laptop (no NVIDIA GPU): run policies in MuJoCo
     python training/setup_env.py gpu   # the borrowed NVIDIA PC: Isaac Sim 5.1 + Isaac Lab 2.3.2 + booster_train
+    python3 training/setup_env.py robot  # on Lindy: booster_deploy, to run a policy on the real robot
 
 Everything lands in external/ next to this repo, which git ignores. Safe to re-run:
 finished steps are skipped, so after a failure fix the cause and run it again.
@@ -19,6 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 EXTERNAL = REPO / "external"
 SIM_VENV = EXTERNAL / "sim-venv"
 GPU_VENV = EXTERNAL / "gpu-venv"
+ROBOT_VENV = EXTERNAL / "robot-venv"
 
 # github.com/BoosterRobotics, pinned to the commits this repo was written against (2026-11-19).
 BOOSTER = {
@@ -208,6 +210,19 @@ def setup_sim():
         "    Train on this PC's CPU:  python training/lindy_mj_train.py motion <csv>   (see training/README.md)")
 
 
+def setup_robot():
+    """booster_deploy as its README says: a venv with its requirements; ROS 2 comes from the robot."""
+    EXTERNAL.mkdir(exist_ok=True)
+    say("Booster's deploy code")
+    deploy = booster("booster_deploy")
+    say("Python environment for running policies on Lindy: " + str(ROBOT_VENV))
+    py = make_venv(ROBOT_VENV)
+    pip(py, "-r", deploy / "requirements.txt")
+    say("Done. Before each run, load Booster's ROS 2 interface:\n"
+        "     source /opt/booster/BoosterRos2Interface/install/setup.bash\n"
+        "     python3 training/lindy_deploy.py --seconds 5")
+
+
 def setup_gpu():
     EXTERNAL.mkdir(exist_ok=True)
     check_gpu_pc()
@@ -246,13 +261,14 @@ def setup_gpu():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("machine", choices=("sim", "gpu"), help="sim = this laptop, gpu = the NVIDIA PC")
+    ap.add_argument("machine", choices=("sim", "gpu", "robot"),
+                    help="sim = this laptop, gpu = the NVIDIA PC, robot = Lindy itself")
     args = ap.parse_args(argv)
     if not shutil.which("git"):
         print("git is needed: install it from https://git-scm.com and run this again.")
         return 1
     try:
-        (setup_sim if args.machine == "sim" else setup_gpu)()
+        {"sim": setup_sim, "gpu": setup_gpu, "robot": setup_robot}[args.machine]()
     except SetupError as e:
         print("\nSTOPPED: %s" % e)
         return 1

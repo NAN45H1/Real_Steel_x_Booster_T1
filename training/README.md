@@ -10,16 +10,17 @@ It wraps Booster's own code rather than replacing it:
 The setup script downloads all three at pinned commits into `external/`, which git ignores.
 
 ```
-motion CSV ──► motion .npz ──► train (hours) ──► export ──► check in MuJoCo ──► Lindy (later, on the gantry)
+motion CSV ──► motion .npz ──► train (hours) ──► export ──► check in MuJoCo ──► Lindy (on the gantry)
           └──────────────── NVIDIA PC ────────────────┘    └──── laptop ────┘
 ```
 
 | Script | Runs on | What it does |
 |---|---|---|
-| `setup_env.py sim` / `gpu` | laptop / NVIDIA PC | Installs everything into `external/`. Safe to re-run. |
+| `setup_env.py sim` / `gpu` / `robot` | laptop / NVIDIA PC / Lindy | Installs everything into `external/`. Safe to re-run. |
 | `lindy_train.py` | NVIDIA PC | Converts a motion, trains, and exports the policy to `training/policies/<name>/`. |
 | `lindy_sim2sim.py` | laptop | `check` gives a pass/fail without opening a window. `watch` opens a MuJoCo window. |
 | `lindy_mj_train.py` | any PC (CPU) | The same training in MuJoCo, no NVIDIA GPU needed. See [section 1b](#1b-train-in-mujoco-on-any-pc-cpu-only). |
+| `lindy_deploy.py` | Lindy | Runs a checked policy on the real robot through booster_deploy. See [section 4](#4-on-lindy). |
 
 **What this is and isn't.** BeyondMimic trains **one policy per motion**: the T1 dance, a punch combo, and so on. It is the first real step: the same Isaac Lab setup, robot model, motor limits, MuJoCo check and deploy path are what the live "Real Steel" shadowing needs. Live shadowing itself needs a general tracker trained on thousands of motions. That is the next stage, and it builds on this.
 
@@ -150,12 +151,43 @@ Add `--dry-run` to any `lindy_train.py` command to see exactly what it would run
 
 Turning a Rokoko suit take into this needs a whole-body retargeter (human skeleton to T1 joints), which isn't written yet. [GMR](https://github.com/YanjieZe/GMR) can retarget SMPL-X/AMASS data to `booster_t1` today. Motions the robot can't physically do won't train, whatever the GPU.
 
-## 4. Before a policy goes on Lindy
+## 4. On Lindy
 
-The robot side isn't written yet. When it is:
-- It goes through booster_deploy, which needs Booster firmware 1.7.2 or newer and Booster's ROS 2 interface on the robot.
-- The order is: pass `check` here, watch it, then run on the gantry with the remote in hand.
-- booster_deploy's README warns about one thing in particular: the ankles are parallel joints, and the damping used in simulation must not be copied to the motors.
+`lindy_deploy.py` runs a policy on the real robot through Booster's booster_deploy. It runs **on Lindy** (Booster firmware 1.7.2 or newer, which has Booster's ROS 2 interface).
+
+The order is: pass `check` on the laptop, `watch` it, then run it on Lindy on the gantry with the remote in hand. `check <folder>` writes `check.json` into the policy folder, and `lindy_deploy.py` refuses a folder without a passing `check.json`, or whose `policy.pt`/`motion.npz` changed since. Commit `check.json` with the policy.
+
+Once, on Lindy:
+
+```bash
+git clone https://github.com/NAN45H1/Real_Steel_x_Booster_T1.git && cd Real_Steel_x_Booster_T1
+python3 training/setup_env.py robot
+```
+
+Each run:
+
+```bash
+source /opt/booster/BoosterRos2Interface/install/setup.bash
+python3 training/lindy_deploy.py --seconds 5                              # Booster's own T1 dance, first 5 s
+python3 training/lindy_deploy.py training/policies/t1_dance --seconds 5   # ours, first 5 s
+python3 training/lindy_deploy.py training/policies/t1_dance               # ours, the whole motion
+```
+
+1. Type `yes` at the safety prompt.
+2. Press **X** on the remote (or `x` in the terminal): Lindy goes to Custom mode and moves to Booster's prepare pose over 1 s.
+3. Press **A** (or `r`): the policy plays the motion, then holds the last frame for 2 s.
+4. At the end, or on **Ctrl-C**, Booster's Walking mode takes over again.
+
+Start with Booster's own dance, which is the known-good policy, then ours, both with `--seconds 5` first.
+
+**Safety, on top of booster_deploy's own** (it stops when the trunk is more than 60° off the motion):
+- Every joint target stays 0.05 rad inside the joint limits in `T1_23dof.urdf`.
+- If Lindy tilts more than 0.6 rad (roll or pitch), its state stops arriving for 0.5 s, or the robot doesn't report 23 joints, the policy stops at once and Lindy goes to **Damping** mode. It goes limp, so this needs the gantry.
+- booster_deploy switches Lindy's mode whenever it exits, even if you Ctrl-C before pressing X.
+
+booster_deploy's README warns that the ankles are parallel joints and that the damping used in simulation must not be copied to the motors. `lindy_deploy.py` uses booster_deploy's T1 gains, which are the robot-side values.
+
+**Not verified yet:** nothing here has run on Lindy. The tests check the policy wrapper in MuJoCo (Booster's dance still passes with the joint limits and the hold) and the watchdog against a fake robot.
 
 ## Versions (pinned in `setup_env.py`)
 

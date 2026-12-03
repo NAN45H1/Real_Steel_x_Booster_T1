@@ -10,6 +10,9 @@ simulator it was trained in will fall over here, and would fall over on the real
 It drives Booster's booster_deploy code, installed by:  python training/setup_env.py sim
 """
 import argparse
+import datetime
+import hashlib
+import json
 import math
 import os
 import shutil
@@ -44,6 +47,24 @@ def find_policy(folder):
     if policy is None or not motion.is_file():
         raise SystemExit("%s needs policy.pt (or policy.onnx) and motion.npz in it" % d)
     return policy, motion
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def write_check_record(folder, policy, motion, result):
+    """Save the check's verdict next to the policy. lindy_deploy.py runs a policy on Lindy only when this
+    says it passed and the files are still the ones that were checked."""
+    record = {
+        "passed": result["passed"],
+        "policy_file": Path(policy).name,
+        "policy_sha256": sha256(policy),
+        "motion_sha256": sha256(motion),
+        "checked": datetime.datetime.now().isoformat(timespec="seconds"),
+        "result": result,
+    }
+    (Path(folder) / "check.json").write_text(json.dumps(record, indent=2) + "\n")
 
 
 def motion_path_for_deploy(motion):
@@ -161,6 +182,8 @@ def main(argv=None):
         return 0
     r = check(cfg)
     report(name, r)
+    if args.policy:
+        write_check_record(args.policy, policy, motion, r)
     return 0 if r["passed"] else 1
 
 
