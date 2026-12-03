@@ -18,6 +18,7 @@ motion CSV ──► motion .npz ──► train (hours) ──► export ──
 |---|---|---|
 | `setup_env.py sim` / `gpu` / `robot` | laptop / NVIDIA PC / Lindy | Installs everything into `external/`. Safe to re-run. |
 | `lindy_train.py` | NVIDIA PC | Converts a motion, trains, and exports the policy to `training/policies/<name>/`. |
+| `rokoko_to_t1.py` | laptop | Records a Rokoko suit take and turns it into a T1 motion CSV ([section 3](#3-our-own-motions)). |
 | `lindy_sim2sim.py` | laptop | `check` gives a pass/fail without opening a window. `watch` opens a MuJoCo window. |
 | `lindy_mj_train.py` | any PC (CPU) | The same training in MuJoCo, no NVIDIA GPU needed. See [section 1b](#1b-train-in-mujoco-on-any-pc-cpu-only). |
 | `lindy_deploy.py` | Lindy | Runs a checked policy on the real robot through booster_deploy. See [section 4](#4-on-lindy). |
@@ -149,7 +150,51 @@ Add `--dry-run` to any `lindy_train.py` command to see exactly what it would run
 - root orientation quaternion `x y z w`;
 - the 23 joint angles (rad) in this order: `head_yaw, head_pitch, left_shoulder_pitch, left_shoulder_roll, left_elbow_pitch, left_elbow_yaw, right_shoulder_pitch, right_shoulder_roll, right_elbow_pitch, right_elbow_yaw, waist_yaw, left_hip_pitch, left_hip_roll, left_hip_yaw, left_knee_pitch, left_ankle_pitch, left_ankle_roll`, then the same six for the right leg.
 
-Turning a Rokoko suit take into this needs a whole-body retargeter (human skeleton to T1 joints), which isn't written yet. [GMR](https://github.com/YanjieZe/GMR) can retarget SMPL-X/AMASS data to `booster_t1` today. Motions the robot can't physically do won't train, whatever the GPU.
+The root is the T1's `trunk` link, as in Booster's own `t1_dance.csv`.
+
+### From a Rokoko suit take
+
+`rokoko_to_t1.py` turns a suit take into that CSV. It runs on the laptop after `setup_env.py sim` (it needs only MuJoCo and Booster's T1 model) and takes a few seconds per minute of motion.
+
+**1. Record.** Use the same Custom stream as arm follow (JSON, port 14043, Forward IP = this PC, Activate). Then either perform live, or play a take you already recorded in Studio, while this runs:
+
+```powershell
+python training/rokoko_to_t1.py record takes/punch.jsonl
+```
+
+Ctrl+C stops it. **Start every take standing still and straight, feet flat, for about a second.** That first frame is what the retargeter takes as "upright" for your trunk and "flat" for your feet.
+
+**2. Retarget and look at it.**
+
+```powershell
+python training/rokoko_to_t1.py retarget takes/punch.jsonl      # -> training/motions/punch.csv, 50 fps
+python training/rokoko_to_t1.py view training/motions/punch.csv  # plays it on the T1 model (no physics)
+```
+
+**3. Train it** on the NVIDIA PC: `python training/lindy_train.py motion training/motions/punch.csv --fps 50`, then `train punch` as in section 2.
+
+**How it works.** It follows [GMR](https://github.com/YanjieZe/GMR)'s recipe: scale the human to the robot, then solve whole-body IK on the robot model.
+- Your positions are scaled by the T1's leg length over yours, so steps and crouches keep their proportions.
+- Pelvis position and orientation, trunk orientation, foot positions and orientations, and knee positions are IK targets on Booster's `T1_23dof.xml`, the model booster_train trains on.
+- Arms use the same closed-form solver as arm follow (`t1_arms.py`): your upper-arm and forearm directions, relative to your chest.
+- Joints stay inside the model's limits and move at most 10 rad/s, so a pose the T1 can't reach is clamped instead of making joints jump.
+- The whole motion is lifted so the lowest sole touches the floor.
+
+We didn't use GMR itself: it has no Rokoko input, pulls in PyTorch, SMPL-X and Redis, and its `booster_t1` robot is its own copy of the T1 (`T1_serial.xml`), not the `T1_23dof` model booster_train trains on.
+
+**Tested** with no suit, two ways (`python -m unittest discover -s training`):
+- Booster's own T1 dance, turned into a fake suit take (the robot scaled up to human size, in Rokoko's left-handed Y-up world) and retargeted back. Waist and leg joints come back within 0.03 rad on average, trunk height within 2 mm, and arms point within 3° on average.
+- A real person: GMR's 35 s Xsens boxing recording, converted to the same take format. It retargets in about 2 s, with no joint jumps.
+
+**Not checked yet (guesses):**
+- The suit's bone names for the spine, legs and feet (`spine`, `neck`, `*UpLeg`, `*Leg`, `*Foot`, `*Toe`), and that `*Toe` is the ball of the foot. They come from Rokoko Studio 2.6.2; only the arm bones have been used live. If `record` says the stream has no actor with all the bones, send me the error.
+- Ankle roll isn't measured: the soles are kept level sideways.
+- The head isn't retargeted; it stays at 0.
+- The IK weights and the 10 rad/s cap are first choices, not tuned on real takes.
+
+Booster's dance itself bends the elbows past the limits in `T1_23dof.xml` in about half its frames. Our retargeter never does that, so its motions may look a little less extreme than Booster's.
+
+Motions the robot can't physically do won't train, whatever the GPU. Check the result with `view` first.
 
 ## 4. On Lindy
 
