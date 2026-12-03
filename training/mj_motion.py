@@ -1,4 +1,4 @@
-"""T1 motion CSV -> the motion .npz that booster_deploy and our MuJoCo training read. No Isaac Lab needed.
+"""T1 motion CSV (or GMR .pkl) -> the motion .npz that booster_deploy and our MuJoCo training read. No Isaac Lab needed.
 
 A CSV row is: root position x y z (m), root quaternion x y z w, then the 23 joint angles (rad) in
 Booster's T1 order (the same order as the joints in T1_23dof.xml). Each frame is posed in MuJoCo and
@@ -31,6 +31,26 @@ def read_csv(path):
         raise ValueError("%s has %d columns; a T1 motion needs %d (root xyz, quaternion xyzw, 23 joints)"
                          % (path, rows.shape[1], CSV_COLUMNS))
     return rows
+
+
+def read_gmr_pkl(path):
+    """A GMR (github.com/YanjieZe/GMR) booster_t1 motion -> (CSV-layout rows, fps). GMR saves root_rot as
+    x y z w and dof_pos in the same 23-joint order as Booster's CSV."""
+    import pickle
+    with open(path, "rb") as f:
+        d = pickle.load(f)
+    dof = np.asarray(d["dof_pos"], dtype=np.float64)
+    if dof.shape[1] != 23:
+        raise ValueError("%s has %d joints; GMR's 23-joint booster_t1 robot is needed" % (path, dof.shape[1]))
+    rows = np.concatenate([np.asarray(d["root_pos"]), np.asarray(d["root_rot"]), dof], axis=1)
+    return rows, float(d["fps"])
+
+
+def read_motion(path, csv_fps):
+    """(CSV-layout rows, fps) from a T1 CSV (at csv_fps) or a GMR .pkl (fps stored inside)."""
+    if Path(path).suffix == ".pkl":
+        return read_gmr_pkl(path)
+    return read_csv(path), csv_fps
 
 
 def csv_to_qpos(rows):
@@ -97,9 +117,11 @@ def motion_from_qpos(model, qpos, fps=FPS):
     }
 
 
-def convert(csv, out, fps_in):
+def convert(src, out, csv_fps):
+    """T1 CSV or GMR .pkl -> motion .npz at 50 fps."""
     model = load_model()
-    qpos = resample(csv_to_qpos(read_csv(csv)), fps_in)
+    rows, fps_in = read_motion(src, csv_fps)
+    qpos = resample(csv_to_qpos(rows), fps_in)
     motion = motion_from_qpos(model, qpos)
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     np.savez(out, **motion)

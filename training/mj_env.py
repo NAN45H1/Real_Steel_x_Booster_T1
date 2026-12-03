@@ -1,4 +1,8 @@
-"""Lindy (Booster T1) copying a motion, in MuJoCo: a gymnasium env for training on the laptop's CPU.
+"""Lindy (Booster T1) copying a motion, or any motion from a library, in MuJoCo: a gymnasium env for CPU training.
+
+Trained on one motion it learns that motion (BeyondMimic). Trained on a library of many motions it becomes a
+general tracker: its observation holds only the target's joint angles, joint speeds and trunk orientation for
+the current frame, which a live retargeted suit pose also gives, so the same policy can follow an operator.
 
 It is a MuJoCo port of booster_train's BeyondMimic T1 task (Booster-T1-MotionTracking-v0, at the
 commit setup_env.py pins), so a policy trained here runs unchanged in booster_deploy, in
@@ -13,6 +17,7 @@ per-env failure-based start sampling instead of a shared one, a flat floor, and 
 undesired-contact term.
 """
 import math
+from pathlib import Path
 
 import gymnasium as gym
 import mujoco
@@ -28,6 +33,7 @@ DECIMATION = 4
 POLICY_DT = PHYSICS_DT * DECIMATION
 EPISODE_SECONDS = 10.0
 ANCHOR = "trunk"
+STAND_HEIGHT = (0.0, 0.0, 0.6442)  # booster_deploy T1 MujocoControllerCfg init_pos
 TRACKED_BODIES = [  # booster_train t1 env_cfg.py body_names
     "trunk", "aahead_pitch_link",
     "left_shoulder_roll_link", "left_elbow_pitch_link", "left_elbow_yaw_link",
@@ -138,14 +144,30 @@ class Motion:
 
 # ---------------------------------------------------------------- env
 
+def motion_files(path):
+    """A motion .npz, or a folder of them (a motion library: a general policy trains on all of them)."""
+    path = Path(path)
+    files = sorted(path.glob("*.npz")) if path.is_dir() else [path]
+    if not files:
+        raise ValueError("no .npz motions in %s" % path)
+    return files
+
+
 class TrackingEnv(gym.Env):
-    """One simulated Lindy following one motion. `train=False` turns off every randomisation."""
+    """One simulated Lindy following a motion. Given a folder, each episode starts somewhere in one of its
+    motions, picked by where policies fail most (booster_train's adaptive sampling, across the whole library).
+    `train=False` turns off every randomisation and plays the single motion from its first frame."""
 
     metadata = {"render_modes": []}
 
-    def __init__(self, motion_path, train=True):
+    def __init__(self, motion_path=None, train=True):
         self.train = train
-        self.motion = Motion(motion_path)
+        self.motions = [Motion(f) for f in motion_files(motion_path)] if motion_path is not None else []
+        if train and not self.motions:
+            raise ValueError("training needs a motion or a motion library")
+        if not train and len(self.motions) > 1:
+            raise ValueError("evaluation plays one motion (or none, to follow a live target)")
+        self.motion = self.motions[0] if self.motions else None
         self.model = mj_motion.load_model()
         self.model.opt.timestep = PHYSICS_DT
         self.data = mujoco.MjData(self.model)
@@ -183,9 +205,14 @@ class TrackingEnv(gym.Env):
         self.base_inertia = self.model.body_inertia.copy()
         self.base_ipos = self.model.body_ipos.copy()
 
-        self.bins = max(1, int((self.motion.frames - 1) * POLICY_DT // BIN_SECONDS) + 1)
+        # start-sampling bins of BIN_SECONDS laid end to end over every motion
+        per_clip = [max(1, int((m.frames - 1) * POLICY_DT // BIN_SECONDS) + 1) for m in self.motions]
+        self.bin_offset = np.concatenate([[0], np.cumsum(per_clip)[:-1]]).astype(int)
+        self.bin_clip = np.repeat(np.arange(len(self.motions)), per_clip)
+        self.bins = int(sum(per_clip))
         self.bin_failed = np.zeros(self.bins)
-        self.max_steps = int(EPISODE_SECONDS / POLICY_DT) if train else self.motion.frames
+        self.clip = 0
+        self.max_steps = int(EPISODE_SECONDS / POLICY_DT) if train else (self.motion.frames if self.motion else 0)
         self.t = 0
 
     # ------------------------------------------------ state
@@ -202,9 +229,14 @@ class TrackingEnv(gym.Env):
         return d.xpos[ids].copy(), d.xquat[ids].copy(), lin, ang
 
     def _obs(self):
-        m, t, d = self.motion, self.t, self.data
-        anchor_q = d.qpos[3:7]
-        ori = quat_mul(quat_conj(anchor_q), m.body_quat[t, self.anchor_motion])
+        m, t = self.motion, self.t
+        return self.observe(m.joint_pos[t], m.joint_vel[t], m.body_quat[t, self.anchor_motion])
+
+    def observe(self, target_joint_pos, target_joint_vel, target_trunk_quat):
+        """Policy observation for a target pose: joint angles and speeds in Isaac Lab order, trunk orientation
+        (w x y z) in the frame the robot started in. From a motion file in training, from the suit live."""
+        d = self.data
+        ori = quat_mul(quat_conj(d.qpos[3:7]), target_trunk_quat)
         parts = {
             "ori": rot6(ori),
             "ang_vel": d.qvel[3:6].copy(),
@@ -214,7 +246,7 @@ class TrackingEnv(gym.Env):
         if self.train:
             for k, n in OBS_NOISE.items():
                 parts[k] = parts[k] + self.np_random.uniform(-n, n, parts[k].shape)
-        return np.concatenate([m.joint_pos[t], m.joint_vel[t], parts["ori"], parts["ang_vel"],
+        return np.concatenate([target_joint_pos, target_joint_vel, parts["ori"], parts["ang_vel"],
                                parts["joint_pos"], parts["joint_vel"], self.last_action]).astype(np.float32)
 
     # ------------------------------------------------ reset
@@ -232,24 +264,32 @@ class TrackingEnv(gym.Env):
         self.delay = int(rng.integers(DELAY_STEPS[0], DELAY_STEPS[1] + 1))
         self.next_push = rng.uniform(*PUSH_INTERVAL)
 
-    def _start_frame(self):
+    def _clip_bins(self, c):
+        return self.bin_offset[c], int(np.sum(self.bin_clip == c))
+
+    def _start(self):
+        """(motion index, start frame)."""
         if not self.train:
-            return 0
+            return 0, 0
         p = self.bin_failed + ADAPTIVE_UNIFORM / self.bins
         p = np.convolve(np.pad(p, (0, len(ADAPTIVE_KERNEL) - 1)), ADAPTIVE_KERNEL[::-1], "valid")
         b = self.np_random.choice(self.bins, p=p / p.sum())
-        return min(int((b + self.np_random.uniform()) / self.bins * (self.motion.frames - 1)), self.motion.frames - 2)
+        c = int(self.bin_clip[b])
+        first, n = self._clip_bins(c)
+        frames = self.motions[c].frames
+        return c, min(int((b - first + self.np_random.uniform()) / n * (frames - 1)), frames - 2)
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
-        m, d, rng = self.motion, self.data, self.np_random
+        d, rng = self.data, self.np_random
         mujoco.mj_resetData(self.model, d)
         if self.train:
             self._randomize_model()
         else:
             self.delay = 0
             self.next_push = math.inf
-        t = self._start_frame()
+        self.clip, t = self._start()
+        self.motion = m = self.motions[self.clip]
         self.t = t
         root_pos = m.body_pos[t, self.anchor_motion].copy()
         root_q = m.body_quat[t, self.anchor_motion].copy()
@@ -326,17 +366,40 @@ class TrackingEnv(gym.Env):
                 or np.any(np.abs(rel_pos[self.ee_rows, 2] - pos[self.ee_rows, 2]) > EE_Z_LIMIT))
         return terms, bool(fell), err
 
-    def step(self, action):
+    def reset_standing(self):
+        """Booster's standing pose where booster_deploy starts a policy, no randomisation (live following)."""
+        if self.train:
+            raise ValueError("reset_standing is for evaluation envs (train=False)")
+        d = self.data
+        mujoco.mj_resetData(self.model, d)
+        self.delay = 0
+        self.next_push = math.inf
+        d.qpos[:3] = STAND_HEIGHT
+        d.qpos[3:7] = (1.0, 0.0, 0.0, 0.0)
+        d.qpos[7:] = self.default_mj
+        mujoco.mj_forward(self.model, d)
+        self.last_action = np.zeros(23)
+        self.target_mj = self.default_mj.copy()
+        self.pending = []
+        self.physics_step = 0
+        self.steps = 0
+
+    def act(self, action):
+        """Apply one policy action for one 50 Hz step (PD on the joint targets, with the actuator delay)."""
         action = np.asarray(action, dtype=np.float64)
         target_sim = self.default_sim + action * self.action_scale_sim
         self._pd_steps(target_sim[self.mj2sim])
         self.steps += 1
+        self.prev_action, self.last_action = self.last_action, action
+        return action
+
+    def step(self, action):
+        action = self.act(action)
         if self.train:
             self._push()
         terms, fell, err = self.rewards()
-        terms["action_rate"] = REWARD_WEIGHT["action_rate"] * float(np.sum((action - self.last_action) ** 2))
+        terms["action_rate"] = REWARD_WEIGHT["action_rate"] * float(np.sum((action - self.prev_action) ** 2))
         reward = sum(terms.values()) * POLICY_DT
-        self.last_action = action
         self.t += 1
         truncated = not fell and (self.t >= self.motion.frames - 1 or self.steps >= self.max_steps)
         if fell and self.train:
@@ -345,6 +408,7 @@ class TrackingEnv(gym.Env):
         return self._obs(), reward, fell, truncated, info
 
     def _record_failure(self):
-        b = min(self.bins - 1, (self.t * self.bins) // max(self.motion.frames - 1, 1))
+        first, n = self._clip_bins(self.clip)
+        b = first + min(n - 1, (self.t * n) // max(self.motion.frames - 1, 1))
         self.bin_failed *= 1 - ADAPTIVE_ALPHA
         self.bin_failed[b] += ADAPTIVE_ALPHA

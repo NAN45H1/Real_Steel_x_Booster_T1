@@ -1,11 +1,19 @@
-"""Train Lindy (Booster T1) to copy a motion in MuJoCo, on this laptop's CPU. No NVIDIA GPU, no Isaac Lab.
+"""Train Lindy (Booster T1) in MuJoCo on this PC's CPU: one motion, or a general policy that follows anyone.
 
+One motion (it learns that move):
     python training/lindy_mj_train.py motion my_move.csv              # T1 CSV (50 fps) -> training/motions/my_move.npz
     python training/lindy_mj_train.py play my_move                    # watch the motion itself (no physics)
     python training/lindy_mj_train.py train my_move                   # PPO, one process per CPU core; Ctrl+C to stop
     python training/lindy_mj_train.py train my_move --resume          # continue from the last checkpoint
     python training/lindy_mj_train.py export my_move                  # -> training/policies/my_move/
     python training/lindy_sim2sim.py check training/policies/my_move  # pass/fail in booster_deploy's MuJoCo
+
+A general policy (it learns to follow whatever target pose it is given, so it can follow you live):
+    python training/lindy_mj_train.py motion training/motions gmr_out --library general  # every .csv/.pkl -> motions/general/
+    python training/lindy_mj_train.py train general
+    python training/lindy_mj_train.py export general
+    python training/lindy_follow.py motion training/policies/general held_out.npz      # a motion it never saw
+    python training/lindy_follow.py suit training/policies/general                     # you, live, in MuJoCo
 
 The environment (mj_env.py) is booster_train's BeyondMimic T1 task ported to MuJoCo, with the same
 observation and action layout, so an exported policy runs in booster_deploy and on the robot exactly like
@@ -37,21 +45,36 @@ def venv_python(venv):
 
 
 def motion_file(name):
-    npz = MOTIONS / (name + ".npz")
-    if not npz.is_file():
-        raise SystemExit("no motion %s; make it first: python training/lindy_mj_train.py motion <csv>" % npz)
-    return npz
+    """training/motions/<name>.npz (one motion) or training/motions/<name>/ (a library)."""
+    npz, library = MOTIONS / (name + ".npz"), MOTIONS / name
+    if npz.is_file():
+        return npz
+    if library.is_dir():
+        return library
+    raise SystemExit("no motion or library %s; make it first: python training/lindy_mj_train.py motion ..." % name)
 
 
 # ---------------------------------------------------------------- commands
 
 def cmd_motion(args):
+    """One source -> training/motions/<name>.npz. --library NAME -> every source into training/motions/NAME/."""
     import mj_motion
-    name = args.name or Path(args.csv).stem
-    out = MOTIONS / (name + ".npz")
-    m = mj_motion.convert(args.csv, out, args.fps)
-    print("Motion saved: %s (%d frames, %.1f s at 50 fps)" % (out, len(m["joint_pos"]), len(m["joint_pos"]) / 50))
-    print("Next:  python training/lindy_mj_train.py train %s" % name)
+    sources = []
+    for src in map(Path, args.sources):
+        sources += sorted(p for p in src.rglob("*") if p.suffix in (".csv", ".pkl")) if src.is_dir() else [src]
+    if not sources:
+        raise SystemExit("no .csv or .pkl motions in %s" % " ".join(args.sources))
+    if args.library is None and len(sources) > 1:
+        raise SystemExit("%d motions: give --library NAME to put them in one training library" % len(sources))
+    seconds = 0.0
+    for src in sources:
+        out = MOTIONS / args.library / (src.stem + ".npz") if args.library else MOTIONS / (src.stem + ".npz")
+        m = mj_motion.convert(src, out, args.fps)
+        seconds += len(m["joint_pos"]) / mj_motion.FPS
+        print("%s (%.1f s)" % (out, len(m["joint_pos"]) / mj_motion.FPS))
+    name = args.library or sources[0].stem
+    print("Motion%s saved: %.1f s in all\nNext:  python training/lindy_mj_train.py train %s"
+          % ("s" if args.library else "", seconds, name))
 
 
 def cmd_play(args):
@@ -181,23 +204,30 @@ def cmd_export(args):
     dest = POLICIES / args.name
     dest.mkdir(parents=True, exist_ok=True)
     torchscript_actor(model, norm).save(str(dest / "policy.pt"))
-    shutil.copyfile(motion_file(args.name), dest / "motion.npz")
+    motion = motion_file(args.name)
+    if motion.is_file():  # one motion: lindy_sim2sim.py check plays it
+        shutil.copyfile(motion, dest / "motion.npz")
     info = {"motion": args.name, "trained_in": "MuJoCo (mj_env.py, stable-baselines3 PPO)",
             "env_steps": int(model.num_timesteps), "checkpoint": str(ckpt.relative_to(REPO)),
             "exported": datetime.datetime.now().isoformat(timespec="seconds")}
     (dest / "info.json").write_text(json.dumps(info, indent=2) + "\n")
     print("Policy ready: %s (%d env steps)" % (dest, model.num_timesteps))
-    print("Check it:  python training/lindy_sim2sim.py check %s" % dest.relative_to(REPO).as_posix())
+    rel = dest.relative_to(REPO).as_posix()
+    if motion.is_file():
+        print("Check it:  python training/lindy_sim2sim.py check %s" % rel)
+    else:
+        print("Check it on a motion it never saw:  python training/lindy_follow.py motion %s <clip.npz>\n"
+              "Follow your suit in MuJoCo:  python training/lindy_follow.py suit %s" % (rel, rel))
 
 
 def main(argv=None):
     raw = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    m = sub.add_parser("motion", help="turn a T1 motion CSV into a training .npz")
-    m.add_argument("csv")
-    m.add_argument("--fps", type=int, default=50, help="frame rate of the CSV (rokoko_to_t1 and Booster's are 50)")
-    m.add_argument("--name", help="motion name (default: the CSV file name)")
+    m = sub.add_parser("motion", help="turn T1 motion CSVs or GMR .pkl files into training .npz files")
+    m.add_argument("sources", nargs="+", help="files or folders of .csv / .pkl motions")
+    m.add_argument("--fps", type=float, default=50, help="frame rate of CSVs (rokoko_to_t1's and Booster's are 50)")
+    m.add_argument("--library", help="put every motion in training/motions/LIBRARY/ to train one general policy")
     p = sub.add_parser("play", help="watch the motion on the T1 model, no physics")
     p.add_argument("name")
     t = sub.add_parser("train", help="train a policy that copies the motion")

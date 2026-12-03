@@ -21,6 +21,7 @@ motion CSV ──► motion .npz ──► train (hours) ──► export ──
 | `rokoko_to_t1.py` | laptop | Records a Rokoko suit take and turns it into a T1 motion CSV ([section 3](#3-our-own-motions)). |
 | `lindy_sim2sim.py` | laptop | `check` gives a pass/fail without opening a window. `watch` opens a MuJoCo window. |
 | `lindy_mj_train.py` | any PC (CPU) | The same training in MuJoCo, no NVIDIA GPU needed. See [section 1b](#1b-train-in-mujoco-on-any-pc-cpu-only). |
+| `lindy_follow.py` | any PC (CPU) | A general policy follows your suit live in MuJoCo. See [section 1c](#1c-a-general-policy-that-follows-you). |
 | `lindy_deploy.py` | Lindy | Runs a checked policy on the real robot through booster_deploy. See [section 4](#4-on-lindy). |
 
 **What this is and isn't.** BeyondMimic trains **one policy per motion**: the T1 dance, a punch combo, and so on. It is the first real step: the same Isaac Lab setup, robot model, motor limits, MuJoCo check and deploy path are what the live "Real Steel" shadowing needs. Live shadowing itself needs a general tracker trained on thousands of motions. That is the next stage, and it builds on this.
@@ -78,6 +79,43 @@ in MuJoCo is not measured yet: expect overnight runs for a short clip, and train
 
 What is simpler than booster_train: the critic sees the same observation as the policy (no privileged
 critic), start-frame sampling learns per process, the floor is flat, and there is no undesired-contact term.
+
+## 1c. A general policy that follows you
+
+One policy trained on a **library** of many motions instead of one. Its observation only ever holds the
+target pose for *this* frame (joint angles, joint speeds, trunk orientation), which a live retargeted suit
+pose gives too. So the policy that learned to follow many recorded motions can follow you, while it keeps
+Lindy balanced. Nothing else changes: same env, rewards, PPO, export and robot format.
+
+```powershell
+python training/rokoko_to_t1.py record takes/walk.jsonl            # record many varied takes (section 3)
+python training/rokoko_to_t1.py retarget takes/walk.jsonl           # -> training/motions/walk.csv
+python training/lindy_mj_train.py motion training/motions --library general   # every .csv in it -> training/motions/general/
+python training/lindy_mj_train.py train general                     # one policy for the whole library
+python training/lindy_mj_train.py export general                    # -> training/policies/general/
+python training/lindy_follow.py motion training/policies/general held_out.npz   # pass/fail on a motion it never saw
+python training/lindy_follow.py take training/policies/general takes/new.jsonl  # a recorded take, as if live
+python training/lindy_follow.py suit training/policies/general      # you, live, in a MuJoCo window
+```
+
+- In training, each episode starts at a random point of a random motion, more often where the policy
+  falls (booster_train's adaptive sampling, across the whole library).
+- `lindy_follow.py` retargets the suit frame by frame (`rokoko_to_t1.py`'s IK, about 1.3 ms a frame) after
+  a 1 s calibration standing still and straight. Target joint speeds are differences to the previous frame:
+  nothing looks ahead, exactly as live. Lindy starts from Booster's standing pose, as booster_deploy does.
+- Proof the live path is right: Booster's trained dance policy, fed its dance frame by frame this way, from
+  standing, dances all 33 s (0.07 rad). Fed a fake Rokoko take of the dance, live retargeting gives the same
+  joints as retargeting the recorded take (within 0.003 rad).
+- `motion` also reads GMR's `booster_t1` `.pkl` files (github.com/YanjieZe/GMR, 23 joints), e.g. AMASS
+  retargeted with GMR. AMASS needs a registration on its site. GMR uses its own T1 model, so check a few
+  with `play` before training on thousands.
+
+**What it takes.** A general tracker needs many and varied motions: walking, turning, stepping, squatting,
+reaching, punching, kicking, the moves you will actually do. A policy only follows moves like the ones it
+trained on. It also needs far more training than one motion. On a CPU, start with a small library of your
+own takes and grow it. This is the stage where running the physics on the GPU (the GTX 1650) pays off;
+that port is not written yet. The live suit mode drives the MuJoCo robot only: driving the real Lindy from
+the suit is not written yet.
 
 ## 2. On the borrowed NVIDIA PC
 
