@@ -47,8 +47,19 @@ header { position: sticky; top: 0; z-index: 5; background: var(--steel); display
 #note { margin: 10px 0 0; padding: 10px 12px; border-left: 4px solid var(--amber); background: var(--plate); display: none; }
 #note.error { border-color: var(--red); }
 
-#view { display: none; margin-top: 14px; }
-#view img { width: 100%; aspect-ratio: 4/3; display: block; background: #161b20; border-radius: 6px; }
+#view { margin-top: 14px; position: relative; }
+#view img { width: 100%; aspect-ratio: 4/3; object-fit: contain; display: block; background: #161b20; border-radius: 6px; }
+#nocam { position: absolute; inset: 0; display: none; place-content: center; text-align: center; color: var(--muted); padding: 16px; }
+.speeds { display: grid; grid-template-columns: auto 1fr 4.5em; gap: 8px 12px; align-items: center; margin-top: 14px; }
+.speeds input[type=range] { width: 100%; accent-color: var(--amber); }
+.speeds output { text-align: right; font-variant-numeric: tabular-nums; }
+details { margin-top: 28px; }
+summary { font: 600 1.25rem/1.2 var(--cond); color: var(--muted); cursor: pointer; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; margin-top: 8px; }
+th, td { text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--rivet); }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 500; color: var(--muted); }
+td.hot { color: var(--red); }
 
 .modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .modes button.on { background: var(--amber); border-color: var(--amber); color: #20160a; }
@@ -109,7 +120,7 @@ header { position: sticky; top: 0; z-index: 5; background: var(--steel); display
 </header>
 <div id="note" role="status"></div>
 
-<div id="view"><img id="frame" alt="Simulated Lindy"></div>
+<div id="view"><img id="frame" alt="Lindy"><div id="nocam">No camera picture from Lindy yet.</div></div>
 
 <h2>Mode</h2>
 <div class="modes" id="modes"></div>
@@ -120,6 +131,11 @@ header { position: sticky; top: 0; z-index: 5; background: var(--steel); display
   <div class="pad" id="pad-turn"><div class="knob"></div><div class="label">Turn</div></div>
 </div>
 <div id="speed">Walking mode only. Let go and Lindy stops.</div>
+<div class="speeds">
+  <label for="s-vx">Top speed, forward / back</label><input type="range" id="s-vx" min="0.1" step="0.05"><output id="o-vx"></output>
+  <label for="s-vy">Top speed, sideways</label><input type="range" id="s-vy" min="0.1" step="0.05"><output id="o-vy"></output>
+  <label for="s-vyaw">Top turning speed</label><input type="range" id="s-vyaw" min="0.1" step="0.05"><output id="o-vyaw"></output>
+</div>
 
 <h2>Head</h2>
 <div class="head">
@@ -153,6 +169,15 @@ header { position: sticky; top: 0; z-index: 5; background: var(--steel); display
 </div>
 <div id="policies"></div>
 <div class="row"><button id="arms">Arm follow (suit drives the arms)</button></div>
+
+<details id="status">
+  <summary>Status</summary>
+  <div class="readout" id="power"></div>
+  <table>
+    <thead><tr><th>Joint</th><th>Angle</th><th>Torque</th><th>Temp</th></tr></thead>
+    <tbody id="joints"></tbody>
+  </table>
+</details>
 
 <div id="runbox">
   <h2 id="run-title">Running</h2>
@@ -220,11 +245,12 @@ function render(s) {
     }
     const d = $("#dance");
     for (const n of s.dances) if (n !== "stop") d.add(new Option(n.replace(/_/g, " "), n));
-    setupHead(s.limits); limits = s.limits;
+    setupHead(s.limits); setupSpeeds(s.limits, s.top_speed);
   }
   for (const b of modes.children) b.classList.toggle("on", b.dataset.m === r.mode);
 
-  $("#view").style.display = sim ? "block" : "none";
+  topSpeed = s.top_speed;
+  renderStatus(r);
   for (const e of document.querySelectorAll(".simonly")) e.style.display = sim ? "" : "none";
   for (const e of document.querySelectorAll(".robotonly")) e.style.display = sim ? "none" : "";
   $("#safety").style.display = sim ? "none" : "flex";
@@ -288,8 +314,38 @@ function setupHead(l) {
   $("#h-center").onclick = () => { y.value = 0; p.value = 0; send(); };
 }
 
+/* top speeds */
+let topSpeed = null;
+function setupSpeeds(caps, start) {
+  for (const k of ["vx", "vy", "vyaw"]) {
+    const el = $("#s-" + k), out = $("#o-" + k), unit = k === "vyaw" ? " rad/s" : " m/s";
+    el.max = caps[k]; el.value = start[k]; out.textContent = start[k].toFixed(2) + unit;
+    el.oninput = () => out.textContent = Number(el.value).toFixed(2) + unit;
+    el.onchange = () => cmd("/api/speed", { vx: Number($("#s-vx").value), vy: Number($("#s-vy").value), vyaw: Number($("#s-vyaw").value) });
+  }
+}
+
+/* status table */
+function renderStatus(r) {
+  if (!$("#status").open) return;
+  const deg = v => v === null ? "–" : (v * 180 / Math.PI).toFixed(0) + "°";
+  $("#power").innerHTML = "";
+  for (const [label, v] of [["Voltage", fmt(r.voltage, " V", 1)], ["Current", fmt(r.current, " A", 1)],
+                            ["Roll", deg(r.roll)], ["Pitch", deg(r.pitch)]]) {
+    const span = document.createElement("span"); span.textContent = label + " ";
+    const b = document.createElement("b"); b.textContent = v; span.appendChild(b); $("#power").appendChild(span);
+  }
+  const body = $("#joints"); body.innerHTML = "";
+  for (const j of r.joints || []) {
+    const tr = document.createElement("tr");
+    for (const [text, cls] of [[j.name], [deg(j.q)], [fmt(j.torque, " Nm", 1)], [fmt(j.temp, " °C", 0), j.temp !== null && j.temp >= 70 ? "hot" : ""]]) {
+      const td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; tr.appendChild(td);
+    }
+    body.appendChild(tr);
+  }
+}
+
 /* walking pads: send 10 times a second while a thumb is down, zero on release */
-let limits = null;
 const drive = { vx: 0, vy: 0, vyaw: 0 }, held = new Set();
 function pad(el, onMove) {
   const knob = el.querySelector(".knob");
@@ -308,8 +364,8 @@ function pad(el, onMove) {
     id = null; el.classList.remove("active"); held.delete(el); knob.style.transform = ""; onMove(0, 0); sendDrive();
   };
 }
-pad($("#pad-move"), (x, y) => { drive.vx = -y * limits.vx; drive.vy = -x * limits.vy; });
-pad($("#pad-turn"), (x, y) => { drive.vyaw = -x * limits.vyaw; });
+pad($("#pad-move"), (x, y) => { drive.vx = -y * topSpeed.vx; drive.vy = -x * topSpeed.vy; });
+pad($("#pad-turn"), (x, y) => { drive.vyaw = -x * topSpeed.vyaw; });
 async function sendDrive() {
   try { await api("/api/move", drive); } catch (e) { if (e.message !== "code" && held.size) note(e.message, true); }
 }
@@ -317,12 +373,10 @@ setInterval(() => { if (held.size) sendDrive(); }, 100);
 
 /* sim picture */
 function frameLoop() {
-  if (state && state.sim) {
-    const img = $("#frame"), next = new Image();
-    next.onload = () => { img.src = next.src; setTimeout(frameLoop, 60); };
-    next.onerror = () => setTimeout(frameLoop, 500);
-    next.src = "/api/frame.jpg?code=" + encodeURIComponent(code) + "&t=" + Date.now();
-  } else setTimeout(frameLoop, 500);
+  const img = $("#frame"), next = new Image();
+  next.onload = () => { img.src = next.src; $("#nocam").style.display = "none"; setTimeout(frameLoop, 60); };
+  next.onerror = () => { $("#nocam").style.display = "grid"; setTimeout(frameLoop, 1000); };
+  next.src = "/api/frame.jpg?code=" + encodeURIComponent(code) + "&t=" + Date.now();
 }
 
 async function start() {

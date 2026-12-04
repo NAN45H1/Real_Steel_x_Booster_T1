@@ -36,6 +36,7 @@ import robots  # noqa: E402
 import runs  # noqa: E402
 
 MOVE_TIMEOUT = 0.5  # s without a joystick message before walking stops
+TOP_SPEED = {"vx": 0.5, "vy": 0.3, "vyaw": 0.8}  # starting top speeds (m/s, m/s, rad/s); the phone can change them
 
 
 class App:
@@ -44,6 +45,7 @@ class App:
     def __init__(self, robot, sim):
         self.robot, self.sim = robot, sim
         self.run = None
+        self.top_speed = dict(TOP_SPEED)
         self._moving_until = None
         self._lock = threading.Lock()
         threading.Thread(target=self._deadman, name="deadman", daemon=True).start()
@@ -71,17 +73,27 @@ class App:
 
     def state(self):
         s = {"robot": self.robot.state(), "sim": self.sim, "run": None if self.run is None else self.run.state(),
-             "modes": robots.MODES, "dances": list(robots.DANCES), "limits": {
-                 "vx": robots.MAX_VX, "vy": robots.MAX_VY, "vyaw": robots.MAX_VYAW,
-                 "head_pitch": robots.HEAD_PITCH, "head_yaw": robots.HEAD_YAW}}
+             "modes": robots.MODES, "dances": list(robots.DANCES), "top_speed": self.top_speed,
+             "limits": {"vx": robots.MAX_VX, "vy": robots.MAX_VY, "vyaw": robots.MAX_VYAW,
+                        "head_pitch": robots.HEAD_PITCH, "head_yaw": robots.HEAD_YAW}}
         return s
 
     def mode(self, name):
         self._busy()
         self.robot.set_mode(name)
 
+    def speed(self, vx, vy, vyaw):
+        """Top walking speeds for the joystick, inside the robot's hard caps."""
+        caps = (robots.MAX_VX, robots.MAX_VY, robots.MAX_VYAW)
+        for (key, value), cap in zip((("vx", vx), ("vy", vy), ("vyaw", vyaw)), caps):
+            if not 0 < value <= cap:
+                raise robots.RobotError("%s must be above 0 and at most %g" % (key, cap))
+        self.top_speed = {"vx": vx, "vy": vy, "vyaw": vyaw}
+
     def move(self, vx, vy, vyaw):
         self._busy()
+        t = self.top_speed
+        vx, vy, vyaw = (robots.clamp(v, -t[k], t[k]) for v, k in ((vx, "vx"), (vy, "vy"), (vyaw, "vyaw")))
         self.robot.move(vx, vy, vyaw)
         with self._lock:
             self._moving_until = time.monotonic() + MOVE_TIMEOUT if (vx or vy or vyaw) else None
@@ -157,6 +169,7 @@ def make_handler(app, code):
     posts = {
         "/api/mode": lambda b: app.mode(b["mode"]),
         "/api/move": lambda b: app.move(num(b, "vx"), num(b, "vy"), num(b, "vyaw")),
+        "/api/speed": lambda b: app.speed(num(b, "vx"), num(b, "vy"), num(b, "vyaw")),
         "/api/head": lambda b: app.head(num(b, "pitch"), num(b, "yaw")),
         "/api/action": lambda b: app.action(b["action"]),
         "/api/estop": lambda b: app.estop(),

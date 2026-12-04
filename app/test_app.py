@@ -30,7 +30,7 @@ class FakeSdk:
         self.RobotMode = enum("kDamping", "kPrepare", "kWalking", "kCustom")
         self.HandAction = enum("kHandOpen", "kHandClose")
         self.DanceId = enum(*robots.DANCES.values())
-        self.subscribers = {}
+        self.subscribers, self.topics = {}, {}
 
         class ChannelFactory:
             @staticmethod
@@ -56,8 +56,9 @@ class FakeSdk:
 
         def subscriber(key):
             class Sub:
-                def __init__(self, cb):
+                def __init__(self, cb, topic=None):
                     sdk.subscribers[key] = cb
+                    sdk.topics[key] = topic
 
                 def InitChannel(self):
                     pass
@@ -69,6 +70,7 @@ class FakeSdk:
         self.ChannelFactory, self.B1LocoClient = ChannelFactory, B1LocoClient
         self.B1LowStateSubscriber = subscriber("low")
         self.B1BatteryStateSubscriber = subscriber("battery")
+        self.CompressedImageSubscriber = subscriber("camera")
 
 
 class RealLindyTest(unittest.TestCase):
@@ -85,7 +87,7 @@ class RealLindyTest(unittest.TestCase):
             self.robot.set_mode("soccer")
 
     def test_move_and_head_are_clamped(self):
-        self.robot.move(9, -9, 9)
+        self.robot.move(9, -9, 9)  # the hard caps; the phone's top speed is applied by the app
         self.robot.head(5, -5)
         self.assertEqual(self.sdk.calls[0], ("Move", robots.MAX_VX, -robots.MAX_VY, robots.MAX_VYAW))
         self.assertEqual(self.sdk.calls[1], ("RotateHead", robots.HEAD_PITCH[1], robots.HEAD_YAW[0]))
@@ -104,12 +106,21 @@ class RealLindyTest(unittest.TestCase):
 
     def test_state(self):
         imu = types.SimpleNamespace(rpy=[0.1, -0.2, 0.0])
-        motors = [types.SimpleNamespace(temperature=t) for t in (40, 55, 47)]
+        motors = [types.SimpleNamespace(q=0.1 * i, temperature=40 + i, tau_est=1.0) for i in range(23)]
         self.sdk.subscribers["low"](types.SimpleNamespace(imu_state=imu, motor_state_serial=motors))
-        self.sdk.subscribers["battery"](types.SimpleNamespace(soc=81.0, voltage=47.9))
+        self.sdk.subscribers["battery"](types.SimpleNamespace(soc=81.0, voltage=47.9, current=3.2))
         s = self.robot.state()
-        self.assertEqual((s["mode"], s["battery"], s["roll"], s["pitch"], s["max_temp"]), ("walking", 81.0, 0.1, -0.2, 55))
+        self.assertEqual((s["mode"], s["battery"], s["current"], s["roll"], s["pitch"], s["max_temp"]),
+                         ("walking", 81.0, 3.2, 0.1, -0.2, 62))
         self.assertEqual(s["name"], "Lindy")
+        self.assertEqual(s["joints"][3], {"name": "L shoulder roll", "q": 0.1 * 3, "temp": 43, "torque": 1.0})
+        self.assertEqual(s["joints"][-1]["name"], "R ankle roll")
+
+    def test_camera(self):
+        self.assertEqual(self.sdk.topics["camera"], robots.CAMERA_TOPIC)
+        self.assertIsNone(self.robot.frame())
+        self.sdk.subscribers["camera"](types.SimpleNamespace(format="rgb8; jpeg compressed bgr8", data=[255, 216, 1]))
+        self.assertEqual(self.robot.frame(), bytes([255, 216, 1]))
 
 
 class FakeRobot:
@@ -138,6 +149,13 @@ class AppTest(unittest.TestCase):
     def setUp(self):
         self.robot = FakeRobot()
         self.app = lindy_app.App(self.robot, sim=False)
+
+    def test_top_speed(self):
+        self.app.speed(0.2, 0.1, 0.4)
+        self.app.move(1.0, -1.0, 1.0)  # full joystick
+        self.assertEqual(self.robot.calls[0], ("move", 0.2, -0.1, 0.4))
+        with self.assertRaises(robots.RobotError):
+            self.app.speed(2.0, 0.1, 0.4)
 
     def test_walking_stops_when_the_phone_goes_quiet(self):
         self.app.move(0.3, 0.0, 0.0)

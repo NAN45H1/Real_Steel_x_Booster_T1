@@ -1,6 +1,6 @@
 # Lindy's control app
 
-Our own phone app for Lindy, to use instead of Booster's. It is a web page: the app runs on Lindy (or, for
+Our own phone app for Lindy, to use instead of Booster's ("Booster" / Booster OS, v1.8.3, which we read: it talks to Lindy over Booster's own private gRPC service; this app uses the public SDK). It is a web page: the app runs on Lindy (or, for
 the simulator, on any PC) and any phone on the same Wi-Fi opens it in the browser. Nothing to install on the phone.
 
 ![The app driving the simulated Lindy](docs/app_walking.png)
@@ -8,14 +8,15 @@ the simulator, on any PC) and any phone on the same Wi-Fi opens it in the browse
 | | Booster's app | This app |
 |---|---|---|
 | Modes: Damping, Prepare, Walking, Custom | yes | yes |
-| Walking joystick, head | yes | yes (stops by itself 0.5 s after the phone stops sending) |
+| Walking joystick, head, top speed settings | yes | yes (stops by itself 0.5 s after the phone stops sending) |
 | Wave, handshake, get up, lie down, the 8 upper-body dances | yes | yes |
-| Battery, tilt, hottest joint, Booster's mode / body controller | status | yes |
+| Battery, voltage, current, tilt, every joint's angle / torque / temperature | yes | yes (Status) |
+| Head camera | yes | yes, if Lindy publishes `rt/booster/camera/color/image_raw/compressed` (not checked on Lindy yet) |
 | Emergency stop | wireless E-stop buttons (hardware) | STOP button: Damping mode at once, then stops any running program |
 | Our trained motions (`lindy_deploy.py`) | no | Play motion, with its output on the phone |
 | Live suit follow (`lindy_live.py`), arm follow (`t1_arm_follow.py`) | no | yes |
 | MuJoCo simulator with Booster's walking policy, shown on the phone | no | `--sim` |
-| Wi-Fi / Bluetooth setup, camera feed, firmware updates, AI agents, action teaching | yes | no: keep Booster's app for these |
+| Wi-Fi / Bluetooth setup, firmware updates, calibration, log upload, agents and skill library, action teaching, group control | yes | no: keep Booster's app for these |
 
 ## Try it on the PC first (simulator)
 

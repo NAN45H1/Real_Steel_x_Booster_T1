@@ -27,8 +27,18 @@ DANCES = {
 }
 ACTIONS = ("wave_start", "wave_stop", "handshake_start", "handshake_stop", "get_up", "lie_down") + \
     tuple("dance_" + d for d in DANCES)
-# Joystick full scale. Booster's walking deploy allows 1.0 each; the app starts gentler.
-MAX_VX, MAX_VY, MAX_VYAW = 0.5, 0.3, 0.8
+# Hard caps on walking speed (m/s, m/s, rad/s): booster_deploy's T1 walking task allows 1.0 each.
+# The phone's speed settings (lindy_app.py) choose a lower top speed inside these.
+MAX_VX, MAX_VY, MAX_VYAW = 1.0, 1.0, 1.0
+# SDK joint order (b1_api_const.hpp JointIndex), as booster_deploy's T1 config lists it.
+JOINTS = ("head yaw", "head pitch",
+          "L shoulder pitch", "L shoulder roll", "L elbow pitch", "L elbow yaw",
+          "R shoulder pitch", "R shoulder roll", "R elbow pitch", "R elbow yaw",
+          "waist yaw",
+          "L hip pitch", "L hip roll", "L hip yaw", "L knee", "L ankle pitch", "L ankle roll",
+          "R hip pitch", "R hip roll", "R hip yaw", "R knee", "R ankle pitch", "R ankle roll")
+# Head camera, JPEG, as in booster_robotics_sdk_python's sensor_msgs example.
+CAMERA_TOPIC = "rt/booster/camera/color/image_raw/compressed"
 # Head limits (rad) from T1_23dof.urdf: yaw +-1.309, pitch -0.35..0.96.
 HEAD_PITCH, HEAD_YAW = (-0.35, 0.96), (-1.309, 1.309)
 TILT_WARN = 0.6  # rad, as lindy_deploy.py / t1_arm_follow.py
@@ -73,18 +83,25 @@ class RealLindy:
         self.low_sub.InitChannel()
         self.battery_sub = sdk.B1BatteryStateSubscriber(self._on_battery)
         self.battery_sub.InitChannel()
+        self._jpeg = None
+        self.camera_sub = sdk.CompressedImageSubscriber(self._on_camera, CAMERA_TOPIC)
+        self.camera_sub.InitChannel()
         self.info = self._call("GetRobotInfo")
         self._status, self._status_at, self._status_error = None, 0.0, None
 
     def _on_low(self, msg):
         rpy = tuple(msg.imu_state.rpy)
-        temps = [m.temperature for m in msg.motor_state_serial]
+        joints = [(m.q, m.temperature, m.tau_est) for m in msg.motor_state_serial]
         with self._lock:
-            self._low, self._low_at = (rpy, max(temps) if temps else None, len(temps)), time.monotonic()
+            self._low, self._low_at = (rpy, joints), time.monotonic()
 
     def _on_battery(self, msg):
         with self._lock:
-            self._battery, self._battery_at = (msg.soc, msg.voltage), time.monotonic()
+            self._battery, self._battery_at = (msg.soc, msg.voltage, msg.current), time.monotonic()
+
+    def _on_camera(self, msg):
+        if "jpeg" in msg.format.lower() or "jpg" in msg.format.lower():
+            self._jpeg = bytes(msg.data)
 
     def _call(self, name, *args):
         try:
@@ -107,17 +124,19 @@ class RealLindy:
             low, low_at, battery, battery_at = self._low, self._low_at, self._battery, self._battery_at
         s = {"kind": self.kind, "name": getattr(self.info, "name", ""), "version": getattr(self.info, "version", ""),
              "mode": None, "body_control": None, "actions": None, "error": self._status_error,
-             "battery": None, "voltage": None, "roll": None, "pitch": None, "max_temp": None,
-             "state_age": None if low_at is None else now - low_at}
+             "battery": None, "voltage": None, "current": None, "roll": None, "pitch": None, "max_temp": None,
+             "joints": None, "state_age": None if low_at is None else now - low_at}
         if self._status is not None:
             s["mode"] = _mode_name(self._status.current_mode)
             s["body_control"] = _enum_name(self._status.current_body_control)
             s["actions"] = [_enum_name(a) for a in self._status.current_actions]
         if battery is not None:
-            s["battery"], s["voltage"] = battery
+            s["battery"], s["voltage"], s["current"] = battery
         if low is not None:
-            (roll, pitch, _), s["max_temp"], _ = low
+            (roll, pitch, _), joints = low
             s["roll"], s["pitch"] = roll, pitch
+            s["joints"] = [{"name": n, "q": q, "temp": t, "torque": tau} for n, (q, t, tau) in zip(JOINTS, joints)]
+            s["max_temp"] = max((t for _, t, _ in joints), default=None)
         return s
 
     def set_mode(self, name):
@@ -147,11 +166,13 @@ class RealLindy:
         self._call("ChangeMode", self.sdk.RobotMode.kDamping)
 
     def frame(self):
-        return None
+        """Latest head-camera picture as JPEG bytes (None until Lindy publishes one)."""
+        return self._jpeg
 
     def close(self):
         self.low_sub.CloseChannel()
         self.battery_sub.CloseChannel()
+        self.camera_sub.CloseChannel()
 
 
 def _enum_name(v):
@@ -213,8 +234,10 @@ class SimLindy:
             roll, pitch = _roll_pitch(d.qpos[3:7])
             return {"kind": self.kind, "name": "Virtual Lindy", "version": "MuJoCo", "mode": self.mode,
                     "body_control": "motion policy" if self.playing else None, "actions": None, "error": None,
-                    "battery": None, "voltage": None, "roll": roll, "pitch": pitch, "max_temp": None,
-                    "state_age": 0.0, "height": z, "position": [x, y],
+                    "battery": None, "voltage": None, "current": None, "roll": roll, "pitch": pitch,
+                    "max_temp": None, "state_age": 0.0,
+                    "joints": [{"name": n, "q": float(q), "temp": None, "torque": float(tau)}
+                               for n, q, tau in zip(JOINTS, d.qpos[7:], d.qfrc_actuator[6:])], "height": z, "position": [x, y],
                     "fallen": z < self.FALLEN_HEIGHT, "playing": self.playing, "message": self.message}
 
     def set_mode(self, name):
