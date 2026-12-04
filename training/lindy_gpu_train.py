@@ -136,7 +136,10 @@ def cmd_train(args):
     motion = motion_file(args.name)
     run = RUNS / args.name
     run.mkdir(parents=True, exist_ok=True)
-    env = mjw_env.WarpTrackingEnv(motion, args.envs, seed=args.seed)
+    focus = tuple(x for x in args.focus.split(",") if x)
+    env = mjw_env.WarpTrackingEnv(motion, args.envs, seed=args.seed, focus=focus, focus_weight=args.focus_weight)
+    if focus:
+        print("focus: clips starting with %s picked %.1fx as often" % (", ".join(focus), args.focus_weight))
     dev = env.dev
     ac = build(torch)(OBS_SIZE, 23).to(dev)
     opt = torch.optim.Adam(ac.parameters(), lr=LR)
@@ -308,6 +311,8 @@ def main(argv=None):
     t.add_argument("--steps", type=int, default=10_000_000_000, help="stop after this many env steps")
     t.add_argument("--seed", type=int, default=0)
     t.add_argument("--resume", action="store_true", help="continue from the newest checkpoint")
+    t.add_argument("--focus", default="", help="comma-separated clip name prefixes to practise more (e.g. fight,jumps)")
+    t.add_argument("--focus-weight", type=float, default=3.0, help="how much more often --focus clips are picked")
     e = sub.add_parser("export", help="export the newest checkpoint for lindy_sim2sim.py and the robot")
     e.add_argument("name")
     args = ap.parse_args(raw)

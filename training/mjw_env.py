@@ -82,7 +82,7 @@ def rot6(q):
 class WarpTrackingEnv:
     """`n` Lindys following a motion (or a library of them) on the GPU. step() takes and returns torch tensors."""
 
-    def __init__(self, motion_path, n, seed=0, device="cuda:0", train=True, graph=True):
+    def __init__(self, motion_path, n, seed=0, device="cuda:0", train=True, graph=True, focus=(), focus_weight=1.0):
         wp.config.quiet = True
         wp.init()
         wp.set_device(device)
@@ -120,6 +120,10 @@ class WarpTrackingEnv:
         self.bin_count = torch.bincount(self.bin_clip, minlength=len(ms))
         self.bin_failed = torch.zeros(self.bins, device=dev)
         self.kernel = T(ADAPTIVE_KERNEL)
+        # clips whose names start with a `focus` prefix (e.g. "fight") are picked focus_weight times as often
+        names = [f.stem for f in mj_env.motion_files(motion_path)] if motion_path is not None else []
+        clip_weight = T([focus_weight if n.startswith(tuple(focus)) and focus else 1.0 for n in names] or [1.0])
+        self.bin_weight = clip_weight[self.bin_clip]
 
         # MuJoCo Warp, with the randomised fields batched per world
         mjm = ref.model
@@ -181,7 +185,7 @@ class WarpTrackingEnv:
     def _start(self, k):
         if not self.train:
             return torch.zeros(k, dtype=torch.long, device=self.dev), torch.zeros(k, dtype=torch.long, device=self.dev)
-        p = self.bin_failed + ADAPTIVE_UNIFORM / self.bins
+        p = (self.bin_failed + ADAPTIVE_UNIFORM / self.bins) * self.bin_weight
         p = torch.nn.functional.pad(p, (0, len(ADAPTIVE_KERNEL) - 1))
         p = torch.nn.functional.conv1d(p.view(1, 1, -1), self.kernel.flip(0).view(1, 1, -1)).view(-1)
         b = torch.multinomial(p / p.sum(), k, replacement=True, generator=self.gen)
