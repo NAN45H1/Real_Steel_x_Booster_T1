@@ -4,19 +4,24 @@
     external/sim-venv/bin/python -m unittest app/test_app.py    # everything
 """
 import importlib.util
+import io
 import sys
+import tempfile
 import textwrap
 import threading
 import time
 import types
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import lindy_app  # noqa: E402
 import robots  # noqa: E402
 import runs  # noqa: E402
+import wifi  # noqa: E402
 
 
 class FakeSdk:
@@ -204,7 +209,8 @@ class RunTest(unittest.TestCase):
             except KeyboardInterrupt:
                 print("handing Lindy back")
         """)
-        r = runs.Run("motion", [sys.executable, "-c", script], HERE, ["yes"])
+        logs = Path(tempfile.mkdtemp())
+        r = runs.Run("motion", [sys.executable, "-c", script], HERE, ["yes"], logs=logs)
         deadline = time.monotonic() + 5
         while "got yes" not in r.state()["output"] and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -215,6 +221,33 @@ class RunTest(unittest.TestCase):
         self.assertIn("got yes", out)
         self.assertIn("handing Lindy back", out)
         self.assertFalse(r.running)
+        self.assertIn("got yes", r.log_file.read_text())
+        with zipfile.ZipFile(io.BytesIO(runs.logs_zip(logs))) as z:
+            self.assertEqual(z.namelist(), [r.log_file.name])
+
+
+class WifiTest(unittest.TestCase):
+    def test_networks_strongest_first_connected_on_top(self):
+        out = "\n".join([" :Lab\\:5G:70:WPA2", "*:Home:40:WPA2", " :Home:35:WPA2", " :Cafe:90:", " ::20:WPA2"])
+        with mock.patch.object(wifi.subprocess, "run", return_value=types.SimpleNamespace(returncode=0, stdout=out, stderr="")):
+            nets = wifi.networks()
+        self.assertEqual([(n["ssid"], n["signal"], n["secured"], n["connected"]) for n in nets],
+                         [("Home", 40, True, True), ("Cafe", 90, False, False), ("Lab:5G", 70, True, False)])
+
+    def test_connect_and_errors(self):
+        ok = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        with mock.patch.object(wifi.subprocess, "run", return_value=ok) as run:
+            wifi.connect("Home", "secret")
+        self.assertEqual(run.call_args[0][0], ["nmcli", "dev", "wifi", "connect", "Home", "password", "secret"])
+        bad = types.SimpleNamespace(returncode=4, stdout="", stderr="Error: Secrets were required")
+        with mock.patch.object(wifi.subprocess, "run", return_value=bad):
+            with self.assertRaisesRegex(wifi.WifiError, "Secrets"):
+                wifi.connect("Home", "wrong")
+
+    def test_simulator_has_no_wifi(self):
+        app = lindy_app.App(FakeRobot(), sim=True)
+        with self.assertRaisesRegex(robots.RobotError, "real Lindy"):
+            app.wifi_networks()
 
 
 HAS_SIM = importlib.util.find_spec("mujoco") is not None and importlib.util.find_spec("torch") is not None

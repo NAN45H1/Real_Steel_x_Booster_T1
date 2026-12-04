@@ -82,9 +82,6 @@ td.hot { color: var(--red); }
 .row { display: flex; gap: 6px; align-items: center; }
 .row > * { flex: 1; }
 
-.policy { border: 2px solid var(--rivet); border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; }
-.policy .title { font: 600 1.15rem var(--cond); }
-.policy .checks { font-size: .85rem; color: var(--muted); margin: 2px 0 8px; }
 .ok { color: var(--green); } .bad { color: var(--red); }
 #safety { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 12px; font-size: .95rem; }
 #safety input { width: 24px; height: 24px; flex: none; accent-color: var(--amber); }
@@ -92,6 +89,29 @@ td.hot { color: var(--red); }
   border-radius: 6px; padding: 10px; max-height: 300px; overflow: auto; margin: 8px 0; }
 #runbox { display: none; }
 
+main { display: block; }
+@media (min-width: 1000px) {
+  body { max-width: 1240px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+  .pads { max-width: 440px; }
+}
+.keys { display: none; }
+@media (hover: hover) and (pointer: fine) { .keys { display: inline; } }
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+.tabs button { flex: 1; padding: 10px; }
+.tabs button.on { border-color: var(--amber); color: var(--amber); }
+.skill { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center;
+  padding: 10px 0; border-bottom: 1px solid var(--rivet); }
+.skill .title { font: 600 1.15rem var(--cond); }
+.skill .sub { font-size: .85rem; color: var(--muted); grid-column: 1; }
+.skill .acts { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 6px; }
+.skill .acts button { padding: 10px 12px; }
+.hint { font-size: .9rem; color: var(--muted); }
+a.button { display: block; text-align: center; text-decoration: none; font: 600 1.05rem/1 var(--cond); color: var(--text);
+  background: var(--plate); border: 2px solid var(--rivet); border-radius: 6px; padding: 14px 10px; }
+.net { display: flex; justify-content: space-between; width: 100%; margin-top: 6px; text-align: left; }
+.net.on { border-color: var(--amber); }
+#ours-opts { margin-bottom: 4px; }
 #gate { position: fixed; inset: 0; background: var(--steel); z-index: 9; display: none; place-content: center; padding: 16px; text-align: center; }
 #gate input { font: 700 2rem var(--cond); letter-spacing: .3em; width: 9ch; text-align: center; margin: 14px auto; display: block; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -120,6 +140,8 @@ td.hot { color: var(--red); }
 </header>
 <div id="note" role="status"></div>
 
+<main>
+<div class="col">
 <div id="view"><img id="frame" alt="Lindy"><div id="nocam">No camera picture from Lindy yet.</div></div>
 
 <h2>Mode</h2>
@@ -130,7 +152,7 @@ td.hot { color: var(--red); }
   <div class="pad" id="pad-move"><div class="knob"></div><div class="label">Forward, back, sideways</div></div>
   <div class="pad" id="pad-turn"><div class="knob"></div><div class="label">Turn</div></div>
 </div>
-<div id="speed">Walking mode only. Let go and Lindy stops.</div>
+<div id="speed">Walking mode only. Let go and Lindy stops.<span class="keys"> Keyboard: W A S D to walk, Q E to turn, Esc is STOP.</span></div>
 <div class="speeds">
   <label for="s-vx">Top speed, forward / back</label><input type="range" id="s-vx" min="0.1" step="0.05"><output id="o-vx"></output>
   <label for="s-vy">Top speed, sideways</label><input type="range" id="s-vy" min="0.1" step="0.05"><output id="o-vy"></output>
@@ -142,33 +164,35 @@ td.hot { color: var(--red); }
   <label for="h-yaw">Left / right</label><input type="range" id="h-yaw" step="0.01">
   <label for="h-pitch">Up / down</label><input type="range" id="h-pitch" step="0.01">
 </div>
-<div class="row" style="margin-top:8px"><button id="h-center">Look ahead</button></div>
-
-<h2>Moves</h2>
-<div class="grid" id="moves">
-  <button data-a="wave_start" class="robotonly">Wave</button>
-  <button data-a="wave_stop" class="robotonly">Stop waving</button>
-  <button data-a="handshake_start" class="robotonly">Handshake</button>
-  <button data-a="handshake_stop" class="robotonly">End handshake</button>
-  <button data-a="get_up" class="robotonly">Get up</button>
-  <button data-a="lie_down" class="robotonly">Lie down</button>
-  <button data-a="reset" class="simonly">Reset sim</button>
-</div>
-<div class="row robotonly" style="margin-top:6px">
-  <select id="dance" aria-label="Dance"></select>
-  <button id="dance-go">Dance</button>
-  <button data-a="dance_stop">Stop dance</button>
+<div class="row" style="margin-top:8px"><button id="h-center">Look ahead</button><button data-a="reset" class="simonly">Reset sim</button></div>
 </div>
 
-<h2>Our programs</h2>
-<label id="safety"><input type="checkbox" id="safe">
-  <span>Lindy is in the gantry, feet on the ground, standing. Remote in hand, nobody within reach.</span></label>
-<div class="row" style="margin-bottom:8px">
-  <label for="secs" style="flex:2">Stop after (seconds, empty = whole)</label>
-  <input type="number" id="secs" min="1" step="1" value="5">
+<div class="col">
+<h2>Skills</h2>
+<div class="tabs robotonly" role="tablist">
+  <button role="tab" data-f="all" class="on">All</button>
+  <button role="tab" data-f="booster">Booster's</button>
+  <button role="tab" data-f="ours">Our trained</button>
 </div>
-<div id="policies"></div>
-<div class="row"><button id="arms">Arm follow (suit drives the arms)</button></div>
+<div id="ours-opts">
+  <label id="safety"><input type="checkbox" id="safe">
+    <span>Lindy is in the gantry, feet on the ground, standing. Remote in hand, nobody within reach.</span></label>
+  <div class="row">
+    <label for="secs" style="flex:2">Our skills stop after (seconds, empty = whole)</label>
+    <input type="number" id="secs" min="1" step="1" value="5">
+  </div>
+</div>
+<div id="skills"></div>
+<p class="hint">New skills of our own: record a suit take, retarget and train it (training/README.md). Each trained policy shows up here.</p>
+
+<div id="runbox">
+  <h2 id="run-title">Running</h2>
+  <div id="console"></div>
+  <div class="row">
+    <button id="run-enter">Send Enter</button>
+    <button id="run-stop">Stop program</button>
+  </div>
+</div>
 
 <details id="status">
   <summary>Status</summary>
@@ -179,14 +203,24 @@ td.hot { color: var(--red); }
   </table>
 </details>
 
-<div id="runbox">
-  <h2 id="run-title">Running</h2>
-  <div id="console"></div>
-  <div class="row">
-    <button id="run-enter">Send Enter</button>
-    <button id="run-stop">Stop program</button>
+<details id="wifi" class="robotonly">
+  <summary>Wi-Fi</summary>
+  <p class="hint">Reach the app over Lindy's cable or hotspot to change its Wi-Fi. After connecting, open the app at Lindy's new address.</p>
+  <div class="row"><button id="wifi-scan">Find networks</button></div>
+  <div id="wifi-list"></div>
+  <div class="row" id="wifi-form" style="display:none">
+    <input type="password" id="wifi-pass" placeholder="Password" autocomplete="off" aria-label="Wi-Fi password">
+    <button id="wifi-go">Connect</button>
   </div>
+</details>
+
+<details id="logs">
+  <summary>Logs</summary>
+  <p class="hint">Everything our programs printed, one file per run.</p>
+  <div class="row"><a id="logs-link" class="button" download="lindy_logs.zip">Download logs</a></div>
+</details>
 </div>
+</main>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -243,8 +277,6 @@ function render(s) {
       b.onclick = () => cmd("/api/mode", { mode: m });
       modes.appendChild(b);
     }
-    const d = $("#dance");
-    for (const n of s.dances) if (n !== "stop") d.add(new Option(n.replace(/_/g, " "), n));
     setupHead(s.limits); setupSpeeds(s.limits, s.top_speed);
   }
   for (const b of modes.children) b.classList.toggle("on", b.dataset.m === r.mode);
@@ -254,6 +286,7 @@ function render(s) {
   for (const e of document.querySelectorAll(".simonly")) e.style.display = sim ? "" : "none";
   for (const e of document.querySelectorAll(".robotonly")) e.style.display = sim ? "none" : "";
   $("#safety").style.display = sim ? "none" : "flex";
+  if (!render.skills) { render.skills = true; loadSkills(s); }
 
   const run = s.run, box = $("#runbox");
   box.style.display = run ? "block" : "none";
@@ -269,39 +302,103 @@ async function poll() {
   try { state = await api("/api/state"); render(state); } catch (e) { if (e.message !== "code") note("Can't reach the app: " + e.message, true); }
 }
 
-async function loadPolicies() {
-  const list = await api("/api/policies"), box = $("#policies");
-  box.innerHTML = "";
-  const rows = [{ name: "Booster's T1 dance", folder: null, motion_check: true, live_check: null, builtin: true }].concat(list);
-  for (const p of rows) {
-    const d = document.createElement("div"); d.className = "policy";
-    const chk = (v, what) => v === null ? what + ": not checked" : `<span class="${v ? "ok" : "bad"}">${what}: ${v ? "passed" : "failed"}</span>`;
-    d.innerHTML = `<div class="title"></div><div class="checks">${p.builtin ? "Booster's trained policy" : chk(p.motion_check, "motion check") + " &nbsp; " + chk(p.live_check, "live check")}</div><div class="row"></div>`;
-    d.querySelector(".title").textContent = p.name;
-    const row = d.querySelector(".row");
-    const play = document.createElement("button"); play.textContent = "Play motion";
-    play.onclick = () => startRun("motion", p.folder);
-    row.appendChild(play);
-    if (!p.builtin) {
-      const live = document.createElement("button"); live.textContent = "Follow me live";
-      live.onclick = () => startRun("live", p.folder);
-      row.appendChild(live);
+/* skills: Booster's built-in moves and our trained policies, in one list */
+const BOOSTER_SKILLS = [
+  { name: "Wave", start: "wave_start", stop: "wave_stop" },
+  { name: "Handshake", start: "handshake_start", stop: "handshake_stop" },
+  { name: "Get up", start: "get_up" },
+  { name: "Lie down", start: "lie_down" },
+];
+let skillFilter = "all";
+async function loadSkills(s) {
+  const policies = await api("/api/policies"), box = $("#skills");
+  const items = [];
+  if (!s.sim) {
+    for (const b of BOOSTER_SKILLS) items.push({ group: "booster", name: b.name, sub: "Booster, built in",
+      acts: [[b.stop ? "Start" : "Play", () => action(b.start, b.name)]].concat(b.stop ? [["Stop", () => action(b.stop, b.name)]] : []) });
+    for (const d of s.dances) if (d !== "stop") {
+      const name = d.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+      items.push({ group: "booster", name, sub: "Booster, upper-body dance",
+        acts: [["Play", () => action("dance_" + d, name)], ["Stop", () => action("dance_stop", "Dance stop")]] });
     }
-    box.appendChild(d);
   }
+  items.push({ group: "ours", name: "T1 dance", sub: "Booster's trained whole-body policy",
+    acts: [["Play", () => startRun("motion", null)]] });
+  const chk = (v, what) => v === null ? what + " not run" : what + (v ? " passed" : " failed");
+  for (const p of policies) {
+    const acts = [["Play", () => startRun("motion", p.folder)]];
+    if (p.live_check !== null) acts.push(["Follow me", () => startRun("live", p.folder)]);
+    items.push({ group: "ours", name: p.name, sub: chk(p.motion_check, "motion check") + ", " + chk(p.live_check, "live check"), acts });
+  }
+  items.push({ group: "ours", name: "Arm follow", sub: "The suit drives Lindy's arms", acts: [["Start", () => startRun("arms", null)]] });
+  box.innerHTML = "";
+  for (const it of items) {
+    const row = document.createElement("div"); row.className = "skill"; row.dataset.group = it.group;
+    const t = document.createElement("div"); t.className = "title"; t.textContent = it.name;
+    const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = it.sub;
+    const acts = document.createElement("div"); acts.className = "acts";
+    for (const [label, fn] of it.acts) { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; acts.appendChild(b); }
+    row.append(t, acts, sub);
+    box.appendChild(row);
+  }
+  filterSkills();
 }
+function filterSkills() {
+  for (const r of document.querySelectorAll(".skill")) r.style.display = skillFilter === "all" || r.dataset.group === skillFilter ? "" : "none";
+  for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.f === skillFilter);
+  $("#ours-opts").style.display = skillFilter === "booster" ? "none" : "";
+}
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => { skillFilter = b.dataset.f; filterSkills(); };
+function action(name, label) { cmd("/api/action", { action: name }, label + ": sent."); }
 
 function startRun(kind, policy) {
   const v = $("#secs").value.trim();
   const seconds = v === "" ? null : Number(v);
   cmd("/api/run/start", { kind, policy, seconds, confirmed: $("#safe").checked }, kind === "motion" && state && state.sim ? "Playing in the simulator." : "Started.");
 }
-$("#arms").onclick = () => startRun("arms", null);
 $("#run-enter").onclick = () => cmd("/api/run/send", { text: "" });
 $("#run-stop").onclick = () => cmd("/api/run/stop", {}, "Stopping (Ctrl-C).");
+for (const b of document.querySelectorAll("[data-a]")) b.onclick = () => action(b.dataset.a, b.textContent);
 
-for (const b of document.querySelectorAll("[data-a]")) b.onclick = () => cmd("/api/action", { action: b.dataset.a }, b.textContent + ": sent.");
-$("#dance-go").onclick = () => cmd("/api/action", { action: "dance_" + $("#dance").value }, "Dance: sent.");
+/* Wi-Fi */
+let wifiPick = null;
+$("#wifi-scan").onclick = async () => {
+  note("Looking for networks...");
+  try {
+    const nets = await api("/api/wifi"), box = $("#wifi-list");
+    box.innerHTML = ""; note(nets.length ? "" : "Lindy sees no Wi-Fi networks.");
+    for (const n of nets) {
+      const b = document.createElement("button"); b.className = "net" + (n.connected ? " on" : "");
+      const name = document.createElement("span"); name.textContent = n.ssid + (n.connected ? " (connected)" : "");
+      const sig = document.createElement("span"); sig.textContent = n.signal + "%" + (n.secured ? "" : ", open");
+      b.append(name, sig);
+      b.onclick = () => { wifiPick = n; $("#wifi-form").style.display = "flex"; $("#wifi-pass").style.display = n.secured ? "" : "none"; $("#wifi-go").textContent = "Connect to " + n.ssid; };
+      box.appendChild(b);
+    }
+  } catch (e) { if (e.message !== "code") note(e.message, true); }
+};
+$("#wifi-go").onclick = () => cmd("/api/wifi/connect", { ssid: wifiPick.ssid, password: $("#wifi-pass").value }, "Connected Lindy to " + wifiPick.ssid + ". Open the app at Lindy's new address.");
+
+/* logs */
+$("#logs-link").onclick = () => { $("#logs-link").href = "/api/logs.zip?code=" + encodeURIComponent(code); };
+
+/* keyboard driving on a PC: hold W A S D / Q E, Esc is STOP */
+const KEYS = { w: ["vx", 1], s: ["vx", -1], a: ["vy", 1], d: ["vy", -1], q: ["vyaw", 1], e: ["vyaw", -1] };
+const down = new Set();
+function keyDrive() {
+  drive.vx = drive.vy = drive.vyaw = 0;
+  for (const k of down) { const [axis, sign] = KEYS[k]; drive[axis] += sign * topSpeed[axis]; }
+  if (down.size) held.add("keys"); else held.delete("keys");
+  sendDrive();
+}
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { $("#estop").click(); return; }
+  if (e.target.matches("input, select, textarea")) return;
+  const k = e.key.toLowerCase();
+  if (KEYS[k] && !e.repeat && topSpeed) { down.add(k); keyDrive(); }
+});
+document.addEventListener("keyup", e => { const k = e.key.toLowerCase(); if (down.delete(k)) keyDrive(); });
+window.addEventListener("blur", () => { if (down.size) { down.clear(); keyDrive(); } });
 
 /* head */
 let headTimer = null;
@@ -382,7 +479,6 @@ function frameLoop() {
 async function start() {
   await poll();
   if (!state) return;
-  loadPolicies();
   setInterval(poll, 500);
   frameLoop();
 }

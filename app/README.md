@@ -16,7 +16,11 @@ the simulator, on any PC) and any phone on the same Wi-Fi opens it in the browse
 | Our trained motions (`lindy_deploy.py`) | no | Play motion, with its output on the phone |
 | Live suit follow (`lindy_live.py`), arm follow (`t1_arm_follow.py`) | no | yes |
 | MuJoCo simulator with Booster's walking policy, shown on the phone | no | `--sim` |
-| Wi-Fi / Bluetooth setup, firmware updates, calibration, log upload, agents and skill library, action teaching, group control | yes | no: keep Booster's app for these |
+| Skill library (one robot) | yes | Skills: Booster's gestures and dances plus every policy we trained, in one list |
+| Wi-Fi setup | over Bluetooth (Booster's private protocol) | Wi-Fi panel on Lindy (NetworkManager), reached over Lindy's cable or hotspot |
+| Logs | upload to Booster | Logs panel: every program's output, download as a zip |
+| PC | no | same page in a PC browser: two columns, W A S D / Q E to walk, Esc is STOP |
+| Firmware updates, joint zero calibration, agents, action teaching, group control | yes | no: keep Booster's app for these (Booster's private API) |
 
 ## Try it on the PC first (simulator)
 

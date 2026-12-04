@@ -34,6 +34,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import robots  # noqa: E402
 import runs  # noqa: E402
+import wifi  # noqa: E402
 
 MOVE_TIMEOUT = 0.5  # s without a joystick message before walking stops
 TOP_SPEED = {"vx": 0.5, "vy": 0.3, "vyaw": 0.8}  # starting top speeds (m/s, m/s, rad/s); the phone can change them
@@ -145,6 +146,25 @@ class App:
             raise robots.RobotError(str(e))
         self.run = runs.Run(kind, argv, cwd, answers)
 
+    def _robot_only(self, what):
+        if self.sim:
+            raise robots.RobotError("%s is for the real Lindy; the app runs in the simulator" % what)
+
+    def wifi_networks(self):
+        self._robot_only("Wi-Fi setup")
+        try:
+            return wifi.networks()
+        except wifi.WifiError as e:
+            raise robots.RobotError(str(e))
+
+    def wifi_connect(self, ssid, password):
+        self._robot_only("Wi-Fi setup")
+        self._busy()
+        try:
+            wifi.connect(ssid, password)
+        except wifi.WifiError as e:
+            raise robots.RobotError(str(e))
+
     def send(self, text):
         if self.run is None or not self.run.running:
             raise robots.RobotError("nothing is running")
@@ -176,6 +196,7 @@ def make_handler(app, code):
         "/api/run/start": lambda b: app.start(b["kind"], b.get("policy"), num(b, "seconds"), bool(b.get("confirmed"))),
         "/api/run/send": lambda b: app.send(b.get("text", "")),
         "/api/run/stop": lambda b: app.stop(),
+        "/api/wifi/connect": lambda b: app.wifi_connect(b["ssid"], b.get("password", "")),
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -209,6 +230,13 @@ def make_handler(app, code):
                 return self._send(200, app.state())
             if path == "/api/policies":
                 return self._send(200, app.policies())
+            if path == "/api/wifi":
+                try:
+                    return self._send(200, app.wifi_networks())
+                except robots.RobotError as e:
+                    return self._send(409, {"error": str(e)})
+            if path == "/api/logs.zip":
+                return self._send(200, runs.logs_zip(), "application/zip")
             if path == "/api/frame.jpg":
                 jpeg = app.robot.frame()
                 return self._send(200, jpeg, "image/jpeg") if jpeg else self._send(404, {"error": "no picture"})

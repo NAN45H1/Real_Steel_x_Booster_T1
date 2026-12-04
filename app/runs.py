@@ -10,12 +10,15 @@ import signal
 import subprocess
 import sys
 import threading
+import time
+import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 TRAINING = REPO / "training"
 POLICIES = TRAINING / "policies"
 EXTERNAL = REPO / "external"
+LOGS = Path(__file__).resolve().parent / "logs"  # every run's output, one file per run
 KINDS = ("motion", "live", "arms")
 OUTPUT_CHARS = 20000
 
@@ -69,11 +72,13 @@ def command(kind, policy, seconds, sim):
 class Run:
     """One program running in the background. Output is kept; text can be sent to its prompts."""
 
-    def __init__(self, kind, argv, cwd, answers=()):
+    def __init__(self, kind, argv, cwd, answers=(), logs=LOGS):
         self.kind = kind
         self.argv = [str(a) for a in argv]
         self.output = ""
         self._lock = threading.Lock()
+        logs.mkdir(parents=True, exist_ok=True)
+        self.log_file = logs / ("%s_%s.log" % (time.strftime("%Y-%m-%d_%H-%M-%S"), kind))
         env = dict(os.environ, PYTHONUNBUFFERED="1")
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         self.proc = subprocess.Popen(self.argv, cwd=str(cwd), env=env, stdin=subprocess.PIPE,
@@ -86,6 +91,8 @@ class Run:
     def _append(self, text):
         with self._lock:
             self.output = (self.output + text)[-OUTPUT_CHARS:]
+            with open(self.log_file, "a", encoding="utf-8") as f:
+                f.write(text)
 
     def _read(self):
         while True:
@@ -124,3 +131,13 @@ class Run:
         with self._lock:
             return {"kind": self.kind, "running": self.running, "output": self.output,
                     "code": self.proc.returncode}
+
+
+def logs_zip(logs=LOGS):
+    """Every run's log, zipped, as bytes."""
+    import io
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(logs.glob("*.log")) if logs.is_dir() else []:
+            z.write(f, f.name)
+    return buf.getvalue()
