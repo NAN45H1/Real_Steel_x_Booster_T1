@@ -21,7 +21,9 @@ CSV_COLUMNS = 7 + 23
 
 
 def load_model():
-    return mujoco.MjModel.from_xml_path(str(MJCF))
+    """Lindy's T1: Booster's T1_23dof.xml (MJCF) with Lindy's hands and wrists (lindy_robot.py)."""
+    import lindy_robot
+    return mujoco.MjModel.from_xml_path(str(lindy_robot.mjcf_path()))
 
 
 def read_csv(path):

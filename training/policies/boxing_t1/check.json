@@ -1,0 +1,19 @@
+{
+  "passed": true,
+  "policy_file": "policy.pt",
+  "policy_sha256": "199fe823ee725d76df96a5a7bd67095565c18c96b18f54c285adf54a2838b109",
+  "motion_sha256": "320a23afb7b5f806696e8e74c9cba02d0081dc3395e9bbf0d005708272274456",
+  "checked": "2026-12-04T05:35:54",
+  "result": {
+    "frames": 1770,
+    "seconds": 35.4,
+    "ran_seconds": 37.4,
+    "lowest_trunk": 0.6018545127244425,
+    "worst_tilt_deg": 21.413509809593766,
+    "mean_joint_error": 0.1370496614462575,
+    "fell_at": null,
+    "safety_stop_at": null,
+    "lost_motion": false,
+    "passed": true
+  }
+}

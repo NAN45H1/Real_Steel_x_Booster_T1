@@ -175,13 +175,41 @@ def convert(bvh, out_dir, robot):
     return kept, total, scale, ref / rt.FPS
 
 
+def write_take(bvh, out, seconds, calibration=1.0):
+    """A BVH clip as a suit take (rokoko_to_t1.py record's .jsonl, metres, Y-up): the clip's standing frame
+    held for `calibration` s, as a suit wearer stands to calibrate, then the clip from there for `seconds`.
+    `lindy_follow.py take` plays it through the live retargeter, frame by frame, as if live."""
+    import json
+    joints, fps = bvh_positions(bvh)
+    pos = suit_bones(joints)
+    pos = rt.resample(np.arange(len(pos["spine"])) / fps, pos)
+    n = int(seconds * rt.FPS)
+    head = max(1, len(pos["spine"]) - n)   # a standing frame with `seconds` of clip after it, if the clip has them
+    f = standing_frame({b: v[:head] for b, v in pos.items()})
+    hold = int(calibration * rt.FPS)
+    frames = [f] * hold + list(range(f, min(f + int(seconds * rt.FPS), len(pos["spine"]))))
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w") as fh:
+        for k, i in enumerate(frames):
+            bones = {b: dict(zip("xyz", (pos[b][i] / 100.0).round(5).tolist())) for b in rt.BONES}  # cm -> m
+            fh.write(json.dumps({"t": round(k / rt.FPS, 4), "actor": Path(bvh).stem, "bones": bones}) + "\n")
+    return len(frames) / rt.FPS, f / rt.FPS
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("src", help="a .bvh file or a folder of them")
     ap.add_argument("--out", default=str(rt.REPO / "training" / "motions" / "lafan1_csv"))
     ap.add_argument("--skip", default="obstacles,ground,fallAndGetUp,pushAndFall,sprint,crawl",
                     help="comma-separated clip name prefixes to leave out")
+    ap.add_argument("--take", help="instead: write one .bvh as a suit take (.jsonl) to this path, for "
+                                   "lindy_follow.py take")
+    ap.add_argument("--seconds", type=float, default=30.0, help="with --take: how much of the clip")
     args = ap.parse_args(argv)
+    if args.take:
+        total, start = write_take(args.src, args.take, args.seconds)
+        print("%s: %.1f s take (1 s standing still, then the clip from %.1f s)" % (args.take, total, start))
+        return 0
     src = Path(args.src)
     files = sorted(src.rglob("*.bvh")) if src.is_dir() else [src]
     skip = tuple(s for s in args.skip.split(",") if s)
