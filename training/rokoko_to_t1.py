@@ -171,19 +171,19 @@ def resample(t, pos, fps=FPS):
     return {b: np.stack([np.interp(ts, t, p[:, k]) for k in range(3)], axis=1) for b, p in pos.items()}
 
 
-def to_robot_axes(pos):
-    """Rokoko's Y-up world (handedness unknown) -> right-handed z-up, facing +x at the first frame,
-    pelvis above the origin at the first frame."""
+def to_robot_axes(pos, ref=0):
+    """Rokoko's Y-up world (handedness unknown) -> right-handed z-up, facing +x at frame `ref`
+    (the first frame of a take), pelvis above the origin at frame `ref`."""
     p = {b: np.stack([v[:, 2], v[:, 0], v[:, 1]], axis=1) for b, v in pos.items()}  # right-handed if Rokoko is
-    left = p["leftUpLeg"][0] - p["rightUpLeg"][0]
-    fwd = (p["leftToe"][0] + p["rightToe"][0] - p["leftFoot"][0] - p["rightFoot"][0])
+    left = p["leftUpLeg"][ref] - p["rightUpLeg"][ref]
+    fwd = (p["leftToe"][ref] + p["rightToe"][ref] - p["leftFoot"][ref] - p["rightFoot"][ref])
     if np.cross(fwd, left)[2] < 0:  # forward x left must point up; if not, Rokoko's world was left-handed
         p = {b: v * (1, -1, 1) for b, v in p.items()}
         fwd = fwd * (1, -1, 1)
     yaw = np.arctan2(fwd[1], fwd[0])
     c, s = np.cos(-yaw), np.sin(-yaw)
     rz = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
-    pelvis0 = (p["leftUpLeg"][0] + p["rightUpLeg"][0]) / 2
+    pelvis0 = (p["leftUpLeg"][ref] + p["rightUpLeg"][ref]) / 2
     origin = np.array([pelvis0[0], pelvis0[1], 0.0])
     return {b: (v - origin) @ rz.T for b, v in p.items()}
 
@@ -218,8 +218,9 @@ def _upright(r0):
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
 
 
-def human_targets(pos, scale):
-    """Per-frame targets for the robot, in robot axes. First frame = standing straight, feet flat."""
+def human_targets(pos, scale, ref=0):
+    """Per-frame targets for the robot, in robot axes. Frame `ref` (the first of a take) = standing straight,
+    feet flat."""
     pelvis = (pos["leftUpLeg"] + pos["rightUpLeg"]) / 2
     rots = {
         "pelvis": _frame(y=pos["leftUpLeg"] - pos["rightUpLeg"], z=pos["spine"] - pelvis),
@@ -227,8 +228,8 @@ def human_targets(pos, scale):
         "left_foot": _foot_frame(pos["leftLeg"], pos["leftFoot"], pos["leftToe"]),
         "right_foot": _foot_frame(pos["rightLeg"], pos["rightFoot"], pos["rightToe"]),
     }
-    # Take the first frame as upright / flat: whatever tilt each human frame has there is removed.
-    rots = {k: r @ (r[0].T @ _upright(r[0])) for k, r in rots.items()}
+    # Take frame `ref` as upright / flat: whatever tilt each human frame has there is removed.
+    rots = {k: r @ (r[ref].T @ _upright(r[ref])) for k, r in rots.items()}
     out = {"pelvis_pos": pelvis * scale, "knee_pos": {}, "foot_pos": {}, "upper": {}, "fore": {}}
     out.update({k + "_rot": r for k, r in rots.items()})
     for side in ("left", "right"):
@@ -356,12 +357,13 @@ class T1:
         return min(self.point(f, c)[2] for f in ("left_ankle_roll_link", "right_ankle_roll_link") for c in corners)
 
 
-def retarget(pos, robot=None):
-    """Bone positions at FPS, in Rokoko axes -> (N, 30) T1 CSV rows."""
+def retarget(pos, robot=None, ref=0):
+    """Bone positions at FPS, in Rokoko axes -> (N, 30) T1 CSV rows. Frame `ref` is the human standing
+    straight with feet flat (a suit take starts that way; bvh_to_t1.py picks one in a mocap clip)."""
     robot = robot or T1()
-    pos = to_robot_axes(pos)
+    pos = to_robot_axes(pos, ref)
     scale = robot.leg_length / human_leg_length(pos)
-    tg = human_targets(pos, scale)
+    tg = human_targets(pos, scale, ref)
     n = len(tg["pelvis_pos"])
     q = np.empty((n, robot.m.nq))
     for i in range(n):

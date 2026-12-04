@@ -131,6 +131,19 @@ policy without a passing, unchanged one. On Lindy, see [section 4](#4-on-lindy).
 - Proof the live path is right: Booster's trained dance policy, fed its dance frame by frame this way, from
   standing, dances all 33 s (0.07 rad). Fed a fake Rokoko take of the dance, live retargeting gives the same
   joints as retargeting the recorded take (within 0.003 rad).
+- **A public library to start from: LAFAN1** (Ubisoft's mocap: walks, dances, fights, aiming, mixed
+  actions; CC BY-NC-ND 4.0, so the retargeted motions stay out of git). `bvh_to_t1.py` runs its BVH clips
+  through the same retargeter as the suit (each BVH joint becomes the suit bone at the same place; the
+  frame where the person stands most still and straight stands in for the suit's standing calibration),
+  cuts them into 10 s pieces, puts each piece's feet on the floor, and drops pieces the T1 can't do
+  (trunk under 0.5 m, tilted over 45°, or both feet off the floor for over 0.3 s). Crawling, falling,
+  ground and obstacle clips are skipped.
+  ```powershell
+  # LAFAN1's lafan1.zip, unpacked into external/lafan1/bvh/
+  python training/bvh_to_t1.py external/lafan1/bvh                       # -> training/motions/lafan1_csv/
+  python training/lindy_mj_train.py motion training/motions/lafan1_csv --library lafan1
+  python training/lindy_gpu_train.py train lafan1
+  ```
 - `motion` also reads GMR's `booster_t1` `.pkl` files (github.com/YanjieZe/GMR, 23 joints), e.g. AMASS
   retargeted with GMR. AMASS needs a registration on its site. GMR uses its own T1 model, so check a few
   with `play` before training on thousands.
