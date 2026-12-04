@@ -87,6 +87,12 @@ def load_task(policy=None, motion=None, ghost=True):
     cfg = get_task(TASK)
     cfg.policy.device = "cpu"
     cfg.mujoco.visualize_reference_ghost = ghost
+    try:  # Lindy's model, with the Inspire hands and wrists (only MuJoCo uses it; the robot is the robot)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import lindy_robot
+        cfg.robot.mjcf_path = str(lindy_robot.mjcf_path())
+    except ImportError:   # no MuJoCo on this machine: nothing simulated here
+        pass
     if policy is not None:
         cfg.policy.checkpoint_path = str(Path(policy).resolve())
         cfg.policy.motion_path = motion_path_for_deploy(motion)

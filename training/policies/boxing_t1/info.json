@@ -1,0 +1,8 @@
+{
+  "motion": "boxing_t1",
+  "trained_in": "MuJoCo Warp on the GPU (mjw_env.py, lindy_gpu_train.py PPO)",
+  "env_steps": 49152000,
+  "iteration": 500,
+  "checkpoint": "training\\logs\\mjw\\boxing_t1\\model_500.pt",
+  "exported": "2026-12-04T05:35:48"
+}

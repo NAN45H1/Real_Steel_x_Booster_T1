@@ -26,6 +26,7 @@ import numpy as np
 from booster_deploy.robots.t1 import T1_23DOF_CFG as T1
 from tasks.beyond_mimic.robots.t1 import T1BeyondMimicControllerCfg
 
+import lindy_robot
 import mj_motion
 from quat import quat_angle, quat_apply, quat_conj, quat_from_euler, quat_mul, rot6, yaw_quat
 
@@ -154,6 +155,7 @@ class TrackingEnv(gym.Env):
         self.ee_rows = np.array([TRACKED_BODIES.index(n) for n in END_EFFECTORS])
 
         self.robot_geoms = np.where(self.model.geom_bodyid > 0)[0]
+        self.hand_bodies = np.array([self.model.body(n).id for n in lindy_robot.HAND_BODIES])
         self.base_friction = self.model.geom_friction.copy()
         self.base_mass = self.model.body_mass.copy()
         self.base_inertia = self.model.body_inertia.copy()
@@ -211,6 +213,7 @@ class TrackingEnv(gym.Env):
         mdl.geom_friction[self.robot_geoms, 0] = rng.uniform(*FRICTION_RANGE)
         s = rng.uniform(*MASS_SCALE, size=mdl.nbody)
         s[0] = 1.0
+        s[self.hand_bodies] = rng.uniform(*lindy_robot.HAND_MASS_SCALE, size=len(self.hand_bodies))
         mdl.body_mass[:] = self.base_mass * s
         mdl.body_inertia[:] = self.base_inertia * s[:, None]
         mdl.body_ipos[:] = self.base_ipos

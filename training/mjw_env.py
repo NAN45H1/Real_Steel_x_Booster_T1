@@ -18,6 +18,7 @@ import torch
 import warp as wp
 import mujoco_warp as mjw
 
+import lindy_robot
 import mj_env
 from mj_env import (ADAPTIVE_KERNEL, ADAPTIVE_UNIFORM, ANCHOR_ORI_LIMIT, ANCHOR_Z_LIMIT, BIN_SECONDS, DECIMATION,
                     DELAY_STEPS, EE_Z_LIMIT, EPISODE_SECONDS, FRICTION_RANGE, JOINT_POS_RANGE, MASS_SCALE, OBS_NOISE,
@@ -136,6 +137,7 @@ class WarpTrackingEnv:
                                                               tt(self.d.subtree_com))
         if train:
             self.robot_geoms = T(ref.robot_geoms, torch.long)
+            self.hand_bodies = T(ref.hand_bodies, torch.long)
             self.mw_friction, self.mw_mass = tt(self.m.geom_friction), tt(self.m.body_mass)
             self.mw_inertia, self.mw_ipos = tt(self.m.body_inertia), tt(self.m.body_ipos)
             self.base_friction, self.base_mass = T(ref.base_friction), T(ref.base_mass)
@@ -236,6 +238,8 @@ class WarpTrackingEnv:
         self.mw_friction[ids] = fr
         s = self._u(MASS_SCALE[0], MASS_SCALE[1], (k, self.mjm.nbody))
         s[:, 0] = 1.0
+        lo, hi = lindy_robot.HAND_MASS_SCALE
+        s[:, self.hand_bodies] = self._u(lo, hi, (k, len(self.hand_bodies)))
         self.mw_mass[ids] = self.base_mass * s
         self.mw_inertia[ids] = self.base_inertia * s[:, :, None]
         ipos = self.base_ipos.expand(k, -1, -1).clone()
