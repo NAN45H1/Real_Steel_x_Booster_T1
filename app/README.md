@@ -68,6 +68,25 @@ How our programs run from the phone:
 While a program runs, the app sends Lindy nothing but STOP: the program has the robot, with all its own checks
 (approved policy only, tilt or lost state goes to Damping, joint limits).
 
+## Claude drives Lindy
+
+`app/lindy_mcp.py` is an MCP server: Claude (Claude Code or Claude Desktop) drives Lindy through the app and
+reads it back after every move as numbers: mode, tilt, every joint angle, and in the simulator its position.
+Tools: `see`, `set_mode`, `walk` (at most 5 s at a time, then it stops), `move_head`, `skills`, `do_skill`,
+`reset_sim`, `stop`.
+
+```powershell
+pip install mcp==2.3.0
+python app/lindy_app.py --sim --code 123456          # or on Lindy, with your code
+claude mcp add lindy -- python app/lindy_mcp.py --url http://localhost:8080 --code 123456
+```
+
+Then ask Claude, for example: "stand Lindy up and walk it one metre forward".
+
+Safety: STOP always works. On the real robot Claude can do nothing else until a person ticks **Let Claude drive**
+on the page (in the simulator it is always on). Claude can never tick that box, change Wi-Fi, or tick the safety
+box our programs need, and walking still stops by itself 0.5 s after the last command.
+
 ## Not yet tested on Lindy
 
 Everything here passes in the simulator and against a fake Booster SDK; none of it has driven the real robot.

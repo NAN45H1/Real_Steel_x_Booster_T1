@@ -37,6 +37,10 @@ import runs  # noqa: E402
 import wifi  # noqa: E402
 
 MOVE_TIMEOUT = 0.5  # s without a joystick message before walking stops
+# What Claude (lindy_mcp.py) may ask for. STOP always; the rest only while a person allows it on the page
+# (always in the simulator). Wi-Fi and the Claude switch itself are for people only.
+CLAUDE_ALWAYS = {"/api/estop"}
+CLAUDE_WHEN_ALLOWED = {"/api/mode", "/api/move", "/api/head", "/api/action", "/api/run/start", "/api/run/stop"}
 TOP_SPEED = {"vx": 0.5, "vy": 0.3, "vyaw": 0.8}  # starting top speeds (m/s, m/s, rad/s); the phone can change them
 
 
@@ -47,6 +51,7 @@ class App:
         self.robot, self.sim = robot, sim
         self.run = None
         self.top_speed = dict(TOP_SPEED)
+        self.claude_allowed = sim
         self._moving_until = None
         self._lock = threading.Lock()
         threading.Thread(target=self._deadman, name="deadman", daemon=True).start()
@@ -73,11 +78,31 @@ class App:
     # -- commands --
 
     def state(self):
-        s = {"robot": self.robot.state(), "sim": self.sim, "run": None if self.run is None else self.run.state(),
+        s = {"robot": self.robot.state(), "sim": self.sim, "claude_allowed": self.claude_allowed, "run": None if self.run is None else self.run.state(),
              "modes": robots.MODES, "dances": list(robots.DANCES), "top_speed": self.top_speed,
              "limits": {"vx": robots.MAX_VX, "vy": robots.MAX_VY, "vyaw": robots.MAX_VYAW,
                         "head_pitch": robots.HEAD_PITCH, "head_yaw": robots.HEAD_YAW}}
         return s
+
+    def check_claude(self, path):
+        """Refuse a request from Claude that a person hasn't allowed."""
+        if path in CLAUDE_ALWAYS:
+            return
+        if path not in CLAUDE_WHEN_ALLOWED:
+            raise robots.RobotError("only a person can do this, on the app's page")
+        if not self.claude_allowed:
+            raise robots.RobotError("Claude may not drive Lindy right now: a person has to tick "
+                                    "'Let Claude drive' on the app's page")
+
+    def allow_claude(self, allowed):
+        self.claude_allowed = allowed
+        if not allowed:
+            with self._lock:
+                self._moving_until = None
+            try:
+                self.robot.move(0.0, 0.0, 0.0)
+            except robots.RobotError:
+                pass
 
     def mode(self, name):
         self._busy()
@@ -197,6 +222,7 @@ def make_handler(app, code):
         "/api/run/send": lambda b: app.send(b.get("text", "")),
         "/api/run/stop": lambda b: app.stop(),
         "/api/wifi/connect": lambda b: app.wifi_connect(b["ssid"], b.get("password", "")),
+        "/api/claude": lambda b: app.allow_claude(bool(b["allowed"])),
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -250,6 +276,9 @@ def make_handler(app, code):
                 return self._send(404, {"error": "not found"})
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                if self.headers.get("X-Lindy-Client") == "claude":
+                    app.check_claude(self.path)
+                    body.pop("confirmed", None)  # the safety box is a person's word, never Claude's
                 fn(body)
             except robots.RobotError as e:
                 return self._send(409, {"error": str(e)})

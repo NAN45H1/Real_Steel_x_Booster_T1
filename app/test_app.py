@@ -183,6 +183,42 @@ class AppTest(unittest.TestCase):
             self.app.start("motion", "/tmp/not-a-policy", 5, True)
 
 
+class ClaudeTest(unittest.TestCase):
+    """Requests from Claude (lindy_mcp.py) over HTTP, against the real handler."""
+
+    def setUp(self):
+        from http.server import ThreadingHTTPServer
+        self.robot = FakeRobot()
+        self.app = lindy_app.App(self.robot, sim=False)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), lindy_app.make_handler(self.app, "111111"))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+        import lindy_client
+        self.claude = lindy_client.Lindy("http://127.0.0.1:%d" % self.server.server_port, "111111")
+
+    def post(self, path, body):
+        try:
+            self.claude.post(path, body)
+            return None
+        except Exception as e:
+            return str(e)
+
+    def test_needs_a_person_to_allow_driving_on_the_robot(self):
+        self.assertIn("Let Claude drive", self.post("/api/mode", {"mode": "walking"}))
+        self.assertIsNone(self.post("/api/estop", {}))  # STOP always works
+        self.app.allow_claude(True)
+        self.assertIsNone(self.post("/api/mode", {"mode": "walking"}))
+        self.assertEqual(self.robot.calls[0], ("estop",))
+        self.assertEqual(self.robot.calls[-1], ("mode", "walking"))
+
+    def test_never_for_claude(self):
+        self.app.allow_claude(True)
+        for path, body in (("/api/claude", {"allowed": True}), ("/api/wifi/connect", {"ssid": "x"})):
+            self.assertIn("only a person", self.post(path, body))
+        # the safety box is a person's word: Claude's "confirmed" is dropped
+        self.assertIn("safety box", self.post("/api/run/start", {"kind": "motion", "seconds": 5, "confirmed": True}))
+
+
 class CommandTest(unittest.TestCase):
     def test_commands(self):
         argv, _, answers = runs.command("motion", "/p/boxing", 5, sim=False)
