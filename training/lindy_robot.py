@@ -5,16 +5,19 @@ mjcf_path(), so a policy trains and is checked with the hands' weight at the end
 
     python training/lindy_robot.py        # writes the model and prints what changed
 
-The hands are a body on each forearm (elbow_yaw_link) with a mass, a centre of mass and a collision box.
-Lindy's custom wrist (a 3D-printed part with 2 motors) sits between the forearm and the hand; until its
-specs are in, it is lumped into the hand as rigid mass. Adding the 2 wrist joints to the policy changes its
+On Lindy the whole stock lower forearm and hand (everything past the elbow yaw joint: the stock
+elbow_yaw_link's shell and ball end) is removed, and the custom wrist (a 3D-printed part with 2 motors) plus the
+Inspire hand bolt on in its place. So the model empties elbow_yaw_link (no stock mesh, collision or mass) and hangs
+the wrist + hand on it as one body with a mass, a centre of mass and a collision box, starting at the elbow yaw
+joint. The elbow yaw joint itself is kept. Until the wrist's specs are in, it is lumped into the hand as rigid mass. Adding the 2 wrist joints to the policy changes its
 action and observation size, so that is a separate step once the wrist's axes, ranges and motors are known.
 
 MEASURE AND UPDATE: the numbers below are ESTIMATES from Inspire's published specs (0.54 kg bare hand,
 75 x 160 mm), a guess for the wrist, and the stock forearm's geometry, not measured on Lindy. Training randomises the hand mass
 by HAND_MASS_SCALE on top, so a policy copes with the estimate being off. To measure (per hand):
-  - mass: everything past the stock forearm (3D-printed wrist, its 2 motors, the hand), on a kitchen scale;
-  - MOUNT: from the elbow joint's centre to where the wrist part bolts on, along the forearm (m);
+  - mass: everything that replaced the stock part (3D-printed wrist, its 2 motors, the hand), on a kitchen scale;
+  - MOUNT: from the elbow yaw joint (where the removed part turned) to where the wrist part bolts on (m, 0 if
+    it bolts right at the joint);
   - COM: from that bolt face to the balance point of wrist + hand, fingers open (balance it on a pencil);
   - LENGTH: bolt face to middle fingertip, open hand; WIDTH: across the knuckles; THICKNESS: palm.
 """
@@ -28,10 +31,10 @@ LINDY = T1_DIR / "T1_23dof_lindy.xml"   # written next to the stock model so its
 
 HANDS = {                      # ESTIMATES, see the docstring. The custom wrist (3D-printed part + 2 motors) is
                                # included as part of the hand, held rigid: the policy doesn't drive it (yet).
-    "mass": 0.80,              # kg added per arm: Inspire RH56DFX 0.54 kg + wrist ~0.25 kg, minus the stock hand end
-    "mount": 0.19,             # m from the elbow_yaw_link origin along the forearm to the wrist's base
-    "com": 0.10,               # m from the wrist's base to the wrist+hand centre of mass
-    "length": 0.23,            # m wrist base -> fingertips (wrist ~0.06 + hand 0.17)
+    "mass": 0.85,              # kg per arm, replacing the stock 0.33 kg part: Inspire RH56DFX 0.54 + wrist ~0.3
+    "mount": 0.0,              # m from the elbow yaw joint along the forearm to the wrist's base
+    "com": 0.15,               # m from the wrist's base to the wrist+hand centre of mass
+    "length": 0.28,            # m wrist base -> fingertips (wrist ~0.11 + hand 0.17)
     "width": 0.075,            # m across the palm
     "thickness": 0.045,        # m
 }
@@ -46,6 +49,9 @@ def build_xml():
     h = HANDS
     for side, sign in (("left", 1.0), ("right", -1.0)):   # the left forearm points along +y, the right along -y
         forearm = spec.body(side + "_elbow_yaw_link")
+        for g in list(forearm.geoms):   # the stock lower forearm and hand are gone on Lindy
+            spec.delete(g)
+        forearm.mass, forearm.inertia, forearm.explicitinertial = 0.01, [1e-6, 1e-6, 1e-6], True  # just the joint's output
         hand = forearm.add_body(name=side + "_inspire_hand", pos=[0.0, sign * h["mount"], 0.0])
         hand.mass = h["mass"]
         hand.ipos = [0.0, sign * h["com"], 0.0]
@@ -55,6 +61,8 @@ def build_xml():
         hand.explicitinertial = True
         hand.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=[a / 2, b / 2, c / 2], pos=[0.0, sign * b / 2, 0.0],
                       contype=1, conaffinity=1, density=0, rgba=[0.85, 0.85, 0.85, 1.0])
+        # the box starts at the elbow yaw joint, inside the upper forearm's collision cylinder: they never touch
+        spec.add_exclude(bodyname1=side + "_elbow_pitch_link", bodyname2=side + "_inspire_hand")
     return spec.to_xml()
 
 
@@ -71,7 +79,7 @@ def main():
     path = mjcf_path()
     stock, lindy = (mujoco.MjModel.from_xml_path(str(p)) for p in (STOCK, path))
     print("Wrote %s" % path)
-    print("Mass: stock %.2f kg, Lindy %.2f kg (+%.2f kg per hand, ESTIMATED)"
+    print("Mass: stock %.2f kg, Lindy %.2f kg (%.2f kg wrist+hand per arm replacing the stock lower forearm, ESTIMATED)"
           % (stock.body_mass.sum(), lindy.body_mass.sum(), HANDS["mass"]))
     print("Joints and order unchanged:", [stock.joint(j).name for j in range(stock.njnt)]
           == [lindy.joint(j).name for j in range(lindy.njnt)])
