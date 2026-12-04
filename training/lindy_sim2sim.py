@@ -10,6 +10,9 @@ simulator it was trained in will fall over here, and would fall over on the real
 It drives Booster's booster_deploy code, installed by:  python training/setup_env.py sim
 """
 import argparse
+import datetime
+import hashlib
+import json
 import math
 import os
 import shutil
@@ -46,6 +49,24 @@ def find_policy(folder):
     return policy, motion
 
 
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def write_check_record(folder, policy, motion, result):
+    """Save the check's verdict next to the policy. lindy_deploy.py runs a policy on Lindy only when this
+    says it passed and the files are still the ones that were checked."""
+    record = {
+        "passed": result["passed"],
+        "policy_file": Path(policy).name,
+        "policy_sha256": sha256(policy),
+        "motion_sha256": sha256(motion),
+        "checked": datetime.datetime.now().isoformat(timespec="seconds"),
+        "result": result,
+    }
+    (Path(folder) / "check.json").write_text(json.dumps(record, indent=2) + "\n")
+
+
 def motion_path_for_deploy(motion):
     """booster_deploy wants the motion path relative to its tasks/beyond_mimic folder."""
     motion = Path(motion).resolve()
@@ -66,6 +87,12 @@ def load_task(policy=None, motion=None, ghost=True):
     cfg = get_task(TASK)
     cfg.policy.device = "cpu"
     cfg.mujoco.visualize_reference_ghost = ghost
+    try:  # Lindy's model, with the Inspire hands and wrists (only MuJoCo uses it; the robot is the robot)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import lindy_robot
+        cfg.robot.mjcf_path = str(lindy_robot.mjcf_path())
+    except ImportError:   # no MuJoCo on this machine: nothing simulated here
+        pass
     if policy is not None:
         cfg.policy.checkpoint_path = str(Path(policy).resolve())
         cfg.policy.motion_path = motion_path_for_deploy(motion)
@@ -161,6 +188,8 @@ def main(argv=None):
         return 0
     r = check(cfg)
     report(name, r)
+    if args.policy:
+        write_check_record(args.policy, policy, motion, r)
     return 0 if r["passed"] else 1
 
 
