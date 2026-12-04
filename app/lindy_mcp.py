@@ -14,6 +14,7 @@ that our programs need on the real robot.
 import argparse
 import math
 import time
+from pathlib import Path
 
 import lindy_client
 from lindy_client import describe
@@ -23,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 BOOSTER_SKILLS = ("wave_start", "wave_stop", "handshake_start", "handshake_stop", "get_up", "lie_down")
 MAX_WALK_SECONDS = 5.0
+RECORDINGS = Path(__file__).resolve().parent / "recordings"  # record()'s CSVs, on the machine running this
 SEND_EVERY = 0.1  # s; the app stops walking 0.5 s after the last command
 SETTLE = 0.3      # s to let Lindy react before reading it back
 
@@ -49,8 +51,20 @@ def make_server(lindy):
 
     @server.tool()
     def see() -> str:
-        """Lindy's mode, tilt, every joint angle (degrees) and, in the simulator, its position."""
+        """Lindy now: mode, robot and firmware, battery, tilt, every joint angle (degrees), hottest joint and,
+        in the simulator, its position. Reading needs no permission to drive."""
         return describe(lindy.get("/api/state"))
+
+    @server.tool()
+    def record(seconds: float, every: float = 0.1) -> str:
+        """Collect Lindy's data: read it every `every` s (at least 0.05) for `seconds` s (at most 600) and
+        save every reading (mode, battery, tilt, each joint's angle / torque / temperature) to a CSV.
+        Returns min / mean / max of everything that changed. Reading needs no permission to drive."""
+        if not 0 < seconds <= 600 or every < 0.05:
+            raise ToolError("seconds must be in (0, 600] and every at least 0.05")
+        RECORDINGS.mkdir(parents=True, exist_ok=True)
+        path = RECORDINGS / ("lindy_%s.csv" % time.strftime("%Y-%m-%d_%H-%M-%S"))
+        return lindy_client.collect(lindy, seconds, every, path)
 
     @server.tool()
     def set_mode(mode: str) -> str:

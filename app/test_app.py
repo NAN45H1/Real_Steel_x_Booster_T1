@@ -219,6 +219,31 @@ class ClaudeTest(unittest.TestCase):
         self.assertIn("safety box", self.post("/api/run/start", {"kind": "motion", "seconds": 5, "confirmed": True}))
 
 
+class CollectTest(unittest.TestCase):
+    def test_records_to_csv_and_summarizes(self):
+        import csv
+        import lindy_client
+
+        class FakeLindy:
+            n = 0
+
+            def get(self, path):
+                FakeLindy.n += 1
+                joints = [{"name": n, "q": 0.1 * FakeLindy.n if n == "L knee" else 0.0, "torque": 1.0, "temp": 40}
+                          for n in robots.JOINTS]
+                return {"robot": {"mode": "walking", "battery": 80.0, "voltage": 47.0, "current": 2.0,
+                                  "roll": 0.0, "pitch": 0.01 * FakeLindy.n, "max_temp": 40, "joints": joints}}
+
+        path = Path(tempfile.mkdtemp()) / "rec.csv"
+        text = lindy_client.collect(FakeLindy(), 0.25, 0.05, path)
+        rows = list(csv.DictReader(open(path)))
+        self.assertGreaterEqual(len(rows), 3)
+        self.assertIn("L knee deg", rows[0])
+        self.assertIn("L knee deg: min", text)
+        self.assertIn("modes seen: walking", text)
+        self.assertIn("battery 80", text)  # unchanged values are listed once
+
+
 class CommandTest(unittest.TestCase):
     def test_commands(self):
         argv, _, answers = runs.command("motion", "/p/boxing", 5, sim=False)

@@ -72,7 +72,9 @@ While a program runs, the app sends Lindy nothing but STOP: the program has the 
 
 `app/lindy_mcp.py` is an MCP server: Claude (Claude Code or Claude Desktop) drives Lindy through the app and
 reads it back after every move as numbers: mode, tilt, every joint angle, and in the simulator its position.
-Tools: `see`, `set_mode`, `walk` (at most 5 s at a time, then it stops), `move_head`, `skills`, `do_skill`,
+Reading needs no permission: `see` (Lindy now: mode, firmware, battery, tilt, every joint) and `record` (read Lindy
+up to 10 times a second for up to 10 minutes, save every reading to `app/recordings/*.csv`, and give Claude min /
+mean / max of everything that changed). Driving tools: `set_mode`, `walk` (at most 5 s at a time, then it stops), `move_head`, `skills`, `do_skill`,
 `reset_sim`, `stop`.
 
 ```powershell
