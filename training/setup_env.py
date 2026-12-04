@@ -34,7 +34,8 @@ NVIDIA_INDEX = "https://pypi.nvidia.com"
 TORCH_GPU = ["torch==2.7.0", "torchvision==0.22.0", "--index-url", "https://download.pytorch.org/whl/cu128"]
 TORCH_CPU = ["torch==2.9.1", "--index-url", "https://download.pytorch.org/whl/cpu"]
 SIM_PACKAGES = ["numpy", "mujoco==3.3.7", "scipy", "pyyaml", "onnxruntime",  # booster_deploy's list, minus evdev
-                "stable-baselines3==2.9.2", "gymnasium==1.4.0"]               # MuJoCo training (lindy_mj_train.py)
+                "stable-baselines3==2.9.2", "gymnasium==1.4.0",              # MuJoCo training (lindy_mj_train.py)
+                "pillow"]                                                  # the control app's simulator picture
 WARP_VENV = EXTERNAL / "warp-venv"
 TORCH_WARP = ["torch==2.9.1", "--index-url", "https://download.pytorch.org/whl/cu126"]   # CUDA 12.6: GTX 16xx and up
 WARP_PACKAGES = ["mujoco-warp==4.1.0", "warp-lang==1.20.0", "numpy", "scipy", "pyyaml",

@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#20272e">
+<title>Lindy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --steel: #20272e;      /* page */
+  --plate: #2b343d;      /* panels */
+  --rivet: #3a4652;      /* borders, idle controls */
+  --text: #e7ecef;
+  --muted: #94a3af;
+  --amber: #f0a535;      /* what Lindy is doing now */
+  --red: #e5484d;        /* stop */
+  --green: #5cc48a;      /* passed checks */
+  --cond: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
+  --body: "Barlow", system-ui, sans-serif;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--steel); color: var(--text); font: 16px/1.45 var(--body); }
+body { padding: 0 16px 48px; max-width: 720px; margin: 0 auto; overscroll-behavior: none; }
+h2 { font: 600 1.25rem/1.2 var(--cond); letter-spacing: .02em; margin: 28px 0 10px; color: var(--muted); }
+button { font: 600 1.05rem/1 var(--cond); letter-spacing: .03em; color: var(--text); background: var(--plate);
+  border: 2px solid var(--rivet); border-radius: 6px; padding: 14px 10px; cursor: pointer; touch-action: manipulation; }
+button:active { transform: translateY(1px); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+button:disabled { opacity: .4; cursor: not-allowed; }
+select, input[type=number] { font: 500 1rem var(--body); background: var(--plate); color: var(--text);
+  border: 2px solid var(--rivet); border-radius: 6px; padding: 10px; min-width: 0; }
+
+/* top bar: who, what mode, how much battery, and the stop */
+header { position: sticky; top: 0; z-index: 5; background: var(--steel); display: grid;
+  grid-template-columns: 1fr auto; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 2px solid var(--rivet); }
+.who { min-width: 0; }
+.who .name { font: 700 1.9rem/1 var(--cond); letter-spacing: .01em; }
+.who .name small { font: 500 .95rem var(--cond); color: var(--muted); margin-left: 6px; }
+.readout { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: .9rem; color: var(--muted); }
+.readout b { color: var(--text); font-weight: 500; }
+.readout .warn b { color: var(--red); }
+#estop { background: var(--red); border-color: #ff8f93; color: #fff; font-size: 1.5rem; padding: 0 18px;
+  height: 76px; min-width: 112px; border-radius: 50%/38px; box-shadow: 0 0 0 4px #5a1d20; }
+
+#note { margin: 10px 0 0; padding: 10px 12px; border-left: 4px solid var(--amber); background: var(--plate); display: none; }
+#note.error { border-color: var(--red); }
+
+#view { display: none; margin-top: 14px; }
+#view img { width: 100%; aspect-ratio: 4/3; display: block; background: #161b20; border-radius: 6px; }
+
+.modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.modes button.on { background: var(--amber); border-color: var(--amber); color: #20160a; }
+
+/* drive: two thumb pads like a game controller */
+.pads { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.pad { position: relative; aspect-ratio: 1; border-radius: 50%; border: 2px solid var(--rivet);
+  background: radial-gradient(circle, var(--plate) 0 58%, transparent 59%), repeating-conic-gradient(var(--rivet) 0 2deg, transparent 2deg 45deg);
+  touch-action: none; user-select: none; }
+.pad .knob { position: absolute; left: 50%; top: 50%; width: 34%; height: 34%; margin: -17% 0 0 -17%;
+  border-radius: 50%; background: var(--rivet); border: 2px solid var(--muted); pointer-events: none; }
+.pad.active .knob { background: var(--amber); border-color: var(--amber); }
+.pad .label { position: absolute; bottom: -24px; width: 100%; text-align: center; font: 500 .9rem var(--cond); color: var(--muted); }
+#speed { margin-top: 34px; font-size: .9rem; color: var(--muted); }
+
+.head { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; }
+.head input[type=range] { width: 100%; accent-color: var(--amber); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+.row { display: flex; gap: 6px; align-items: center; }
+.row > * { flex: 1; }
+
+.policy { border: 2px solid var(--rivet); border-radius: 6px; padding: 10px 12px; margin-bottom: 8px; }
+.policy .title { font: 600 1.15rem var(--cond); }
+.policy .checks { font-size: .85rem; color: var(--muted); margin: 2px 0 8px; }
+.ok { color: var(--green); } .bad { color: var(--red); }
+#safety { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 12px; font-size: .95rem; }
+#safety input { width: 24px; height: 24px; flex: none; accent-color: var(--amber); }
+#console { white-space: pre-wrap; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; background: #161b20;
+  border-radius: 6px; padding: 10px; max-height: 300px; overflow: auto; margin: 8px 0; }
+#runbox { display: none; }
+
+#gate { position: fixed; inset: 0; background: var(--steel); z-index: 9; display: none; place-content: center; padding: 16px; text-align: center; }
+#gate input { font: 700 2rem var(--cond); letter-spacing: .3em; width: 9ch; text-align: center; margin: 14px auto; display: block; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<div id="gate">
+  <div class="who"><div class="name">Lindy</div></div>
+  <p>Enter the code shown where the app was started.</p>
+  <input id="code" inputmode="numeric" maxlength="6" autocomplete="off">
+  <button id="codego">Connect</button>
+</div>
+
+<header>
+  <div class="who">
+    <div class="name">Lindy<small id="kind"></small></div>
+    <div class="readout">
+      <span>Mode <b id="r-mode">–</b></span>
+      <span>Battery <b id="r-bat">–</b></span>
+      <span id="r-tilt-w">Tilt <b id="r-tilt">–</b></span>
+      <span id="r-temp-w">Hottest joint <b id="r-temp">–</b></span>
+    </div>
+  </div>
+  <button id="estop" aria-label="Emergency stop: Damping mode">STOP</button>
+</header>
+<div id="note" role="status"></div>
+
+<div id="view"><img id="frame" alt="Simulated Lindy"></div>
+
+<h2>Mode</h2>
+<div class="modes" id="modes"></div>
+
+<h2>Walk</h2>
+<div class="pads">
+  <div class="pad" id="pad-move"><div class="knob"></div><div class="label">Forward, back, sideways</div></div>
+  <div class="pad" id="pad-turn"><div class="knob"></div><div class="label">Turn</div></div>
+</div>
+<div id="speed">Walking mode only. Let go and Lindy stops.</div>
+
+<h2>Head</h2>
+<div class="head">
+  <label for="h-yaw">Left / right</label><input type="range" id="h-yaw" step="0.01">
+  <label for="h-pitch">Up / down</label><input type="range" id="h-pitch" step="0.01">
+</div>
+<div class="row" style="margin-top:8px"><button id="h-center">Look ahead</button></div>
+
+<h2>Moves</h2>
+<div class="grid" id="moves">
+  <button data-a="wave_start" class="robotonly">Wave</button>
+  <button data-a="wave_stop" class="robotonly">Stop waving</button>
+  <button data-a="handshake_start" class="robotonly">Handshake</button>
+  <button data-a="handshake_stop" class="robotonly">End handshake</button>
+  <button data-a="get_up" class="robotonly">Get up</button>
+  <button data-a="lie_down" class="robotonly">Lie down</button>
+  <button data-a="reset" class="simonly">Reset sim</button>
+</div>
+<div class="row robotonly" style="margin-top:6px">
+  <select id="dance" aria-label="Dance"></select>
+  <button id="dance-go">Dance</button>
+  <button data-a="dance_stop">Stop dance</button>
+</div>
+
+<h2>Our programs</h2>
+<label id="safety"><input type="checkbox" id="safe">
+  <span>Lindy is in the gantry, feet on the ground, standing. Remote in hand, nobody within reach.</span></label>
+<div class="row" style="margin-bottom:8px">
+  <label for="secs" style="flex:2">Stop after (seconds, empty = whole)</label>
+  <input type="number" id="secs" min="1" step="1" value="5">
+</div>
+<div id="policies"></div>
+<div class="row"><button id="arms">Arm follow (suit drives the arms)</button></div>
+
+<div id="runbox">
+  <h2 id="run-title">Running</h2>
+  <div id="console"></div>
+  <div class="row">
+    <button id="run-enter">Send Enter</button>
+    <button id="run-stop">Stop program</button>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+let code = localStorage.getItem("lindyCode") || "";
+let state = null;
+
+function note(text, error) {
+  const n = $("#note");
+  n.textContent = text || "";
+  n.className = error ? "error" : "";
+  n.style.display = text ? "block" : "none";
+}
+
+async function api(path, body) {
+  const opts = { headers: { "X-Lindy-Code": code } };
+  if (body !== undefined) { opts.method = "POST"; opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, opts);
+  if (r.status === 401) { showGate(); throw new Error("code"); }
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+async function cmd(path, body, done) {
+  try { await api(path, body); if (done) note(done); poll(); }
+  catch (e) { if (e.message !== "code") note(e.message, true); }
+}
+
+function showGate() { $("#gate").style.display = "grid"; $("#code").focus(); }
+$("#codego").onclick = () => { code = $("#code").value.trim(); localStorage.setItem("lindyCode", code); $("#gate").style.display = "none"; start(); };
+
+$("#estop").onclick = () => cmd("/api/estop", {}, "STOP: Damping mode. Lindy is limp.");
+
+function fmt(v, unit, digits) { return v === null || v === undefined ? "–" : v.toFixed(digits) + unit; }
+
+function render(s) {
+  const r = s.robot, sim = s.sim;
+  $("#kind").textContent = sim ? "simulator" : (r.name || "robot");
+  $("#r-mode").textContent = (r.mode || "unknown") + (r.playing ? " · " + r.playing.name : "");
+  $("#r-bat").textContent = r.battery === null ? (sim ? "n/a" : "–") : Math.round(r.battery) + "%";
+  const tilt = r.roll === null ? null : Math.max(Math.abs(r.roll), Math.abs(r.pitch)) * 180 / Math.PI;
+  $("#r-tilt").textContent = fmt(tilt, "°", 0);
+  $("#r-tilt-w").className = tilt !== null && tilt > 34 ? "warn" : "";
+  $("#r-temp").textContent = fmt(r.max_temp, " °C", 0);
+  $("#r-temp-w").style.display = sim ? "none" : "";
+  if (!sim && r.state_age !== null && r.state_age > 1) note("No data from Lindy for " + r.state_age.toFixed(0) + " s.", true);
+  else if (r.error) note(r.error, true);
+  else if (r.message && r.message !== render.lastMsg) { render.lastMsg = r.message; note(r.message); }
+
+  const modes = $("#modes");
+  if (!modes.children.length) {
+    for (const m of s.modes) {
+      const b = document.createElement("button");
+      b.textContent = m[0].toUpperCase() + m.slice(1); b.dataset.m = m;
+      b.onclick = () => cmd("/api/mode", { mode: m });
+      modes.appendChild(b);
+    }
+    const d = $("#dance");
+    for (const n of s.dances) if (n !== "stop") d.add(new Option(n.replace(/_/g, " "), n));
+    setupHead(s.limits); limits = s.limits;
+  }
+  for (const b of modes.children) b.classList.toggle("on", b.dataset.m === r.mode);
+
+  $("#view").style.display = sim ? "block" : "none";
+  for (const e of document.querySelectorAll(".simonly")) e.style.display = sim ? "" : "none";
+  for (const e of document.querySelectorAll(".robotonly")) e.style.display = sim ? "none" : "";
+  $("#safety").style.display = sim ? "none" : "flex";
+
+  const run = s.run, box = $("#runbox");
+  box.style.display = run ? "block" : "none";
+  if (run) {
+    $("#run-title").textContent = (run.running ? "Running: " : "Finished: ") + run.kind;
+    const c = $("#console"), atEnd = c.scrollTop + c.clientHeight >= c.scrollHeight - 8;
+    if (c.textContent !== run.output) { c.textContent = run.output; if (atEnd) c.scrollTop = c.scrollHeight; }
+    $("#run-enter").disabled = $("#run-stop").disabled = !run.running;
+  }
+}
+
+async function poll() {
+  try { state = await api("/api/state"); render(state); } catch (e) { if (e.message !== "code") note("Can't reach the app: " + e.message, true); }
+}
+
+async function loadPolicies() {
+  const list = await api("/api/policies"), box = $("#policies");
+  box.innerHTML = "";
+  const rows = [{ name: "Booster's T1 dance", folder: null, motion_check: true, live_check: null, builtin: true }].concat(list);
+  for (const p of rows) {
+    const d = document.createElement("div"); d.className = "policy";
+    const chk = (v, what) => v === null ? what + ": not checked" : `<span class="${v ? "ok" : "bad"}">${what}: ${v ? "passed" : "failed"}</span>`;
+    d.innerHTML = `<div class="title"></div><div class="checks">${p.builtin ? "Booster's trained policy" : chk(p.motion_check, "motion check") + " &nbsp; " + chk(p.live_check, "live check")}</div><div class="row"></div>`;
+    d.querySelector(".title").textContent = p.name;
+    const row = d.querySelector(".row");
+    const play = document.createElement("button"); play.textContent = "Play motion";
+    play.onclick = () => startRun("motion", p.folder);
+    row.appendChild(play);
+    if (!p.builtin) {
+      const live = document.createElement("button"); live.textContent = "Follow me live";
+      live.onclick = () => startRun("live", p.folder);
+      row.appendChild(live);
+    }
+    box.appendChild(d);
+  }
+}
+
+function startRun(kind, policy) {
+  const v = $("#secs").value.trim();
+  const seconds = v === "" ? null : Number(v);
+  cmd("/api/run/start", { kind, policy, seconds, confirmed: $("#safe").checked }, kind === "motion" && state && state.sim ? "Playing in the simulator." : "Started.");
+}
+$("#arms").onclick = () => startRun("arms", null);
+$("#run-enter").onclick = () => cmd("/api/run/send", { text: "" });
+$("#run-stop").onclick = () => cmd("/api/run/stop", {}, "Stopping (Ctrl-C).");
+
+for (const b of document.querySelectorAll("[data-a]")) b.onclick = () => cmd("/api/action", { action: b.dataset.a }, b.textContent + ": sent.");
+$("#dance-go").onclick = () => cmd("/api/action", { action: "dance_" + $("#dance").value }, "Dance: sent.");
+
+/* head */
+let headTimer = null;
+function setupHead(l) {
+  const y = $("#h-yaw"), p = $("#h-pitch");
+  y.min = l.head_yaw[0]; y.max = l.head_yaw[1]; y.value = 0;
+  p.min = l.head_pitch[0]; p.max = l.head_pitch[1]; p.value = 0;
+  const send = () => { clearTimeout(headTimer); headTimer = setTimeout(() => cmd("/api/head", { pitch: Number(p.value), yaw: -Number(y.value) }), 120); };
+  y.oninput = p.oninput = send;
+  $("#h-center").onclick = () => { y.value = 0; p.value = 0; send(); };
+}
+
+/* walking pads: send 10 times a second while a thumb is down, zero on release */
+let limits = null;
+const drive = { vx: 0, vy: 0, vyaw: 0 }, held = new Set();
+function pad(el, onMove) {
+  const knob = el.querySelector(".knob");
+  let id = null;
+  const set = e => {
+    const r = el.getBoundingClientRect(), R = r.width / 2;
+    let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R;
+    const n = Math.hypot(x, y); if (n > 1) { x /= n; y /= n; }
+    knob.style.transform = `translate(${x * R * 0.66}px, ${y * R * 0.66}px)`;
+    onMove(x, y);
+  };
+  el.onpointerdown = e => { id = e.pointerId; el.setPointerCapture(id); el.classList.add("active"); held.add(el); set(e); sendDrive(); };
+  el.onpointermove = e => { if (e.pointerId === id) set(e); };
+  el.onpointerup = el.onpointercancel = e => {
+    if (e.pointerId !== id) return;
+    id = null; el.classList.remove("active"); held.delete(el); knob.style.transform = ""; onMove(0, 0); sendDrive();
+  };
+}
+pad($("#pad-move"), (x, y) => { drive.vx = -y * limits.vx; drive.vy = -x * limits.vy; });
+pad($("#pad-turn"), (x, y) => { drive.vyaw = -x * limits.vyaw; });
+async function sendDrive() {
+  try { await api("/api/move", drive); } catch (e) { if (e.message !== "code" && held.size) note(e.message, true); }
+}
+setInterval(() => { if (held.size) sendDrive(); }, 100);
+
+/* sim picture */
+function frameLoop() {
+  if (state && state.sim) {
+    const img = $("#frame"), next = new Image();
+    next.onload = () => { img.src = next.src; setTimeout(frameLoop, 60); };
+    next.onerror = () => setTimeout(frameLoop, 500);
+    next.src = "/api/frame.jpg?code=" + encodeURIComponent(code) + "&t=" + Date.now();
+  } else setTimeout(frameLoop, 500);
+}
+
+async function start() {
+  await poll();
+  if (!state) return;
+  loadPolicies();
+  setInterval(poll, 500);
+  frameLoop();
+}
+if (!code) showGate(); else start();
+document.addEventListener("visibilitychange", () => { if (document.hidden && held.size) { held.clear(); drive.vx = drive.vy = drive.vyaw = 0; sendDrive(); } });
+</script>
+</body>
+</html>

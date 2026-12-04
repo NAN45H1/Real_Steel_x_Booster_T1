@@ -1,0 +1,263 @@
+"""Tests for the control app. The real-robot side runs against a fake Booster SDK; the simulator against MuJoCo.
+
+    python -m unittest app/test_app.py                          # no simulator needed (sim tests skip)
+    external/sim-venv/bin/python -m unittest app/test_app.py    # everything
+"""
+import importlib.util
+import sys
+import textwrap
+import threading
+import time
+import types
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import lindy_app  # noqa: E402
+import robots  # noqa: E402
+import runs  # noqa: E402
+
+
+class FakeSdk:
+    """The parts of booster_robotics_sdk_python 1.6.x the app uses. Calls return None and raise on failure."""
+
+    def __init__(self):
+        sdk = self
+        self.calls = []
+        self.fail = {}  # method name -> exception to raise
+        enum = lambda *names: types.SimpleNamespace(**{n: types.SimpleNamespace(name=n) for n in names})  # noqa: E731
+        self.RobotMode = enum("kDamping", "kPrepare", "kWalking", "kCustom")
+        self.HandAction = enum("kHandOpen", "kHandClose")
+        self.DanceId = enum(*robots.DANCES.values())
+        self.subscribers = {}
+
+        class ChannelFactory:
+            @staticmethod
+            def Instance():
+                return types.SimpleNamespace(Init=lambda domain, net: None)
+
+        class B1LocoClient:
+            def Init(self):
+                pass
+
+            def __getattr__(self, name):
+                def call(*args):
+                    sdk.calls.append((name,) + args)
+                    if name in sdk.fail:
+                        raise sdk.fail[name]
+                    if name == "GetRobotInfo":
+                        return types.SimpleNamespace(name="Lindy", version="1.7.2")
+                    if name == "GetStatus":
+                        return types.SimpleNamespace(current_mode=sdk.RobotMode.kWalking,
+                                                     current_body_control=types.SimpleNamespace(name="kHumanlikeGait"),
+                                                     current_actions=[])
+                return call
+
+        def subscriber(key):
+            class Sub:
+                def __init__(self, cb):
+                    sdk.subscribers[key] = cb
+
+                def InitChannel(self):
+                    pass
+
+                def CloseChannel(self):
+                    pass
+            return Sub
+
+        self.ChannelFactory, self.B1LocoClient = ChannelFactory, B1LocoClient
+        self.B1LowStateSubscriber = subscriber("low")
+        self.B1BatteryStateSubscriber = subscriber("battery")
+
+
+class RealLindyTest(unittest.TestCase):
+    def setUp(self):
+        self.sdk = FakeSdk()
+        self.robot = robots.RealLindy(sdk=self.sdk)
+        self.sdk.calls.clear()
+
+    def test_modes_map_to_robot_mode(self):
+        self.robot.set_mode("walking")
+        self.robot.set_mode("damping")
+        self.assertEqual([c[1].name for c in self.sdk.calls], ["kWalking", "kDamping"])
+        with self.assertRaises(robots.RobotError):
+            self.robot.set_mode("soccer")
+
+    def test_move_and_head_are_clamped(self):
+        self.robot.move(9, -9, 9)
+        self.robot.head(5, -5)
+        self.assertEqual(self.sdk.calls[0], ("Move", robots.MAX_VX, -robots.MAX_VY, robots.MAX_VYAW))
+        self.assertEqual(self.sdk.calls[1], ("RotateHead", robots.HEAD_PITCH[1], robots.HEAD_YAW[0]))
+
+    def test_actions(self):
+        for a in ("wave_start", "wave_stop", "handshake_start", "get_up", "lie_down", "dance_nezha"):
+            self.robot.action(a)
+        self.assertEqual([(c[0], getattr(c[1], "name", None) if len(c) > 1 else None) for c in self.sdk.calls], [
+            ("WaveHand", "kHandOpen"), ("WaveHand", "kHandClose"), ("Handshake", "kHandOpen"),
+            ("GetUp", None), ("LieDown", None), ("Dance", "kNezha")])
+
+    def test_refusal_becomes_robot_error(self):
+        self.sdk.fail["ChangeMode"] = RuntimeError("state transition failed")
+        with self.assertRaisesRegex(robots.RobotError, "state transition failed"):
+            self.robot.set_mode("walking")
+
+    def test_state(self):
+        imu = types.SimpleNamespace(rpy=[0.1, -0.2, 0.0])
+        motors = [types.SimpleNamespace(temperature=t) for t in (40, 55, 47)]
+        self.sdk.subscribers["low"](types.SimpleNamespace(imu_state=imu, motor_state_serial=motors))
+        self.sdk.subscribers["battery"](types.SimpleNamespace(soc=81.0, voltage=47.9))
+        s = self.robot.state()
+        self.assertEqual((s["mode"], s["battery"], s["roll"], s["pitch"], s["max_temp"]), ("walking", 81.0, 0.1, -0.2, 55))
+        self.assertEqual(s["name"], "Lindy")
+
+
+class FakeRobot:
+    def __init__(self):
+        self.calls = []
+
+    def move(self, *v):
+        self.calls.append(("move",) + v)
+
+    def estop(self):
+        self.calls.append(("estop",))
+
+    def set_mode(self, m):
+        self.calls.append(("mode", m))
+
+
+class FakeRun:
+    def __init__(self, log):
+        self.log, self.running, self.kind = log, True, "motion"
+
+    def stop(self):
+        self.log.append(("run_stop",))
+
+
+class AppTest(unittest.TestCase):
+    def setUp(self):
+        self.robot = FakeRobot()
+        self.app = lindy_app.App(self.robot, sim=False)
+
+    def test_walking_stops_when_the_phone_goes_quiet(self):
+        self.app.move(0.3, 0.0, 0.0)
+        time.sleep(lindy_app.MOVE_TIMEOUT + 0.2)
+        self.assertEqual(self.robot.calls, [("move", 0.3, 0.0, 0.0), ("move", 0.0, 0.0, 0.0)])
+
+    def test_a_running_program_owns_the_robot(self):
+        self.app.run = FakeRun(self.robot.calls)
+        for fn in (lambda: self.app.mode("walking"), lambda: self.app.move(0.2, 0, 0),
+                   lambda: self.app.start("motion", None, 5, True)):
+            with self.assertRaises(robots.RobotError):
+                fn()
+        self.app.estop()
+        self.assertEqual(self.robot.calls, [("estop",), ("run_stop",)])  # Damping first, then the program
+
+    def test_real_runs_need_the_safety_box(self):
+        with self.assertRaisesRegex(robots.RobotError, "safety box"):
+            self.app.start("motion", None, 5, False)
+        with self.assertRaisesRegex(robots.RobotError, "unknown policy"):
+            self.app.start("motion", "/tmp/not-a-policy", 5, True)
+
+
+class CommandTest(unittest.TestCase):
+    def test_commands(self):
+        argv, _, answers = runs.command("motion", "/p/boxing", 5, sim=False)
+        self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_deploy.py"), "/p/boxing", "--seconds", "5"])
+        self.assertIn("robot-venv", argv[0])  # the venv python itself: Ctrl-C reaches booster_deploy directly
+        self.assertEqual(answers, ["yes"])
+        argv, _, _ = runs.command("live", "/p/general", None, sim=True)
+        self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live.py"), "/p/general", "--sim"])
+        argv, _, answers = runs.command("arms", None, None, sim=False)
+        self.assertEqual(argv[1:], ["-m", "inspire_hand_ros2.t1_arm_follow", "follow", "--yes"])
+        with self.assertRaises(ValueError):
+            runs.command("live", None, None, sim=False)
+
+
+class RunTest(unittest.TestCase):
+    def test_answers_prompts_and_stops_with_ctrl_c(self):
+        script = textwrap.dedent("""
+            import time
+            print("Type 'yes' to continue: ", end="", flush=True)
+            print("got", input())
+            try:
+                while True:
+                    time.sleep(0.05)
+            except KeyboardInterrupt:
+                print("handing Lindy back")
+        """)
+        r = runs.Run("motion", [sys.executable, "-c", script], HERE, ["yes"])
+        deadline = time.monotonic() + 5
+        while "got yes" not in r.state()["output"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        r.stop()
+        r.proc.wait(5)
+        time.sleep(0.2)
+        out = r.state()["output"]
+        self.assertIn("got yes", out)
+        self.assertIn("handing Lindy back", out)
+        self.assertFalse(r.running)
+
+
+HAS_SIM = importlib.util.find_spec("mujoco") is not None and importlib.util.find_spec("torch") is not None
+
+
+@unittest.skipUnless(HAS_SIM, "needs the simulator: run with external/sim-venv's python")
+class SimLindyTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        start = threading.Thread.start
+        threading.Thread.start = lambda self: None  # no real-time loop: the test steps the simulation itself
+        try:
+            cls.robot = robots.SimLindy(render=False)
+        finally:
+            threading.Thread.start = start
+
+    def setUp(self):
+        self.robot.reset()
+
+    def steps(self, n):
+        for _ in range(n):
+            self.robot.step()
+
+    def test_walks_where_the_joystick_says(self):
+        self.robot.set_mode("walking")
+        self.robot.move(0.5, 0.0, 0.0)
+        self.steps(250)
+        s = self.robot.state()
+        self.assertGreater(s["position"][0], 1.0)
+        self.assertFalse(s["fallen"])
+
+    def test_walking_needs_walking_mode(self):
+        with self.assertRaises(robots.RobotError):
+            self.robot.move(0.5, 0.0, 0.0)
+
+    def test_head_follows(self):
+        self.robot.head(0.3, 0.8)
+        self.steps(50)
+        yaw, pitch = self.robot.active.mj_data.qpos[7:9]
+        self.assertAlmostEqual(yaw, 0.8, delta=0.1)
+        self.assertAlmostEqual(pitch, 0.3, delta=0.15)
+
+    def test_estop_goes_limp_and_needs_reset(self):
+        self.robot.estop()
+        self.steps(150)
+        self.assertTrue(self.robot.state()["fallen"])
+        with self.assertRaises(robots.RobotError):
+            self.robot.set_mode("prepare")
+
+    def test_plays_a_motion_then_walks_again(self):
+        self.robot.play(None, 2.0)
+        self.assertEqual(self.robot.state()["mode"], "custom")
+        self.steps(250)
+        s = self.robot.state()
+        self.assertEqual((s["mode"], s["playing"], s["fallen"]), ("walking", None, False))
+        self.assertIn("finished", s["message"])
+
+    def test_firmware_moves_are_refused(self):
+        with self.assertRaisesRegex(robots.RobotError, "only works on the robot"):
+            self.robot.action("wave_start")
+
+
+if __name__ == "__main__":
+    unittest.main()

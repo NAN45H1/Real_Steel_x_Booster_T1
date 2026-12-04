@@ -1,0 +1,126 @@
+"""Our trained policies, and running our robot programs (lindy_deploy, lindy_live, t1_arm_follow) from the app.
+
+A run is the program itself, started with the right Python, its output kept for the phone and its
+questions answered from the phone. Its own safety checks all stay in force: the app adds nothing
+to them and skips none (a policy without a passing check is refused by the program, not here).
+"""
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+TRAINING = REPO / "training"
+POLICIES = TRAINING / "policies"
+EXTERNAL = REPO / "external"
+KINDS = ("motion", "live", "arms")
+OUTPUT_CHARS = 20000
+
+
+def _passed(folder, name):
+    f = folder / name
+    if not f.is_file():
+        return None
+    return bool(json.loads(f.read_text()).get("passed"))
+
+
+def list_policies(root=POLICIES):
+    """Every policy folder, with whether it passed the motion check and the live-follow check (None = not run)."""
+    out = []
+    if root.is_dir():
+        for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+            if any(folder.glob("*.pt")) or any(folder.glob("*.onnx")):
+                out.append({"name": folder.name, "folder": str(folder),
+                            "motion_check": _passed(folder, "check.json"),
+                            "live_check": _passed(folder, "follow_check.json")})
+    return out
+
+
+def _venv_python(name):
+    venv = EXTERNAL / name
+    return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def command(kind, policy, seconds, sim):
+    """(argv, cwd, answers) for a run. answers go to the program's prompts, in order, at start."""
+    if kind not in KINDS:
+        raise ValueError("unknown run %r" % kind)
+    secs = [] if seconds is None else ["--seconds", "%g" % seconds]
+    if kind == "motion":
+        if sim:
+            raise ValueError("in the simulator, motions play inside the app")
+        argv = [str(_venv_python("robot-venv")), str(TRAINING / "lindy_deploy.py")] + ([policy] if policy else []) + secs
+        return argv, REPO, ["yes"]
+    if kind == "live":
+        if not policy:
+            raise ValueError("live follow needs a general policy")
+        venv = "sim-venv" if sim else "robot-venv"
+        argv = [str(_venv_python(venv)), str(TRAINING / "lindy_live.py"), policy] + (["--sim"] if sim else []) + secs
+        return argv, REPO, ["yes"]
+    # arms: the suit drives Lindy's arms; in the simulator, the arm viewer
+    module = "inspire_hand_ros2.lindy_viewer" if sim else "inspire_hand_ros2.t1_arm_follow"
+    argv = [sys.executable, "-m", module] + ([] if sim else ["follow", "--yes"])
+    return argv, REPO / "inspire_hand_ros2", []
+
+
+class Run:
+    """One program running in the background. Output is kept; text can be sent to its prompts."""
+
+    def __init__(self, kind, argv, cwd, answers=()):
+        self.kind = kind
+        self.argv = [str(a) for a in argv]
+        self.output = ""
+        self._lock = threading.Lock()
+        env = dict(os.environ, PYTHONUNBUFFERED="1")
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+        self.proc = subprocess.Popen(self.argv, cwd=str(cwd), env=env, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
+        self._append("$ %s\n" % " ".join(self.argv))
+        threading.Thread(target=self._read, name="run_output", daemon=True).start()
+        for a in answers:
+            self.send(a)
+
+    def _append(self, text):
+        with self._lock:
+            self.output = (self.output + text)[-OUTPUT_CHARS:]
+
+    def _read(self):
+        while True:
+            chunk = self.proc.stdout.read1(4096)
+            if not chunk:
+                break
+            self._append(chunk.decode("utf-8", "replace"))
+        self.proc.wait()
+        self._append("\n[exited with code %d]\n" % self.proc.returncode)
+
+    @property
+    def running(self):
+        return self.proc.poll() is None
+
+    def send(self, text):
+        """Type a line into the program (answers its input() prompts)."""
+        if not self.running:
+            return
+        try:
+            self.proc.stdin.write((text + "\n").encode())
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            pass
+
+    def stop(self):
+        """Ctrl-C: the program hands Lindy back its own way. A second stop kills it."""
+        if not self.running:
+            return
+        if getattr(self, "_stopping", False):
+            self.proc.kill()
+            return
+        self._stopping = True
+        self.proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
+
+    def state(self):
+        with self._lock:
+            return {"kind": self.kind, "running": self.running, "output": self.output,
+                    "code": self.proc.returncode}

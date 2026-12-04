@@ -1,0 +1,80 @@
+# Lindy's control app
+
+Our own phone app for Lindy, to use instead of Booster's. It is a web page: the app runs on Lindy (or, for
+the simulator, on any PC) and any phone on the same Wi-Fi opens it in the browser. Nothing to install on the phone.
+
+![The app driving the simulated Lindy](docs/app_walking.png)
+
+| | Booster's app | This app |
+|---|---|---|
+| Modes: Damping, Prepare, Walking, Custom | yes | yes |
+| Walking joystick, head | yes | yes (stops by itself 0.5 s after the phone stops sending) |
+| Wave, handshake, get up, lie down, the 8 upper-body dances | yes | yes |
+| Battery, tilt, hottest joint, Booster's mode / body controller | status | yes |
+| Emergency stop | wireless E-stop buttons (hardware) | STOP button: Damping mode at once, then stops any running program |
+| Our trained motions (`lindy_deploy.py`) | no | Play motion, with its output on the phone |
+| Live suit follow (`lindy_live.py`), arm follow (`t1_arm_follow.py`) | no | yes |
+| MuJoCo simulator with Booster's walking policy, shown on the phone | no | `--sim` |
+| Wi-Fi / Bluetooth setup, camera feed, firmware updates, AI agents, action teaching | yes | no: keep Booster's app for these |
+
+## Try it on the PC first (simulator)
+
+```powershell
+python training/setup_env.py sim
+python app/lindy_app.py --sim
+```
+
+It prints an address like `http://192.168.1.20:8080` and a 6-digit code. Open the address on your phone (same
+Wi-Fi as the PC; allow Python through the Windows firewall if it asks) and type the code once.
+
+In the simulator, walking and standing run Booster's own trained T1 walking policy (`t1_walk.pt` from
+booster_deploy) in MuJoCo, so the joystick moves a real physics robot. Prepare and Custom stand on that same
+policy. Damping lets Lindy fall; **Reset sim** stands it up again. Play motion runs a trained motion policy in
+the same simulation and goes back to Walking at the end. Wave, handshake, get up, lie down and the dances are
+built into Lindy's firmware, so they only show on the real robot. Live follow opens `lindy_live.py --sim`'s
+own window on the PC; arm follow opens `lindy_viewer`.
+
+## On Lindy
+
+Once, on Lindy:
+
+```bash
+pip install booster_robotics_sdk_python --user
+python3 training/setup_env.py robot        # for Play motion and live follow
+```
+
+Each time:
+
+```bash
+source /opt/booster/BoosterRos2Interface/install/setup.bash
+python3 app/lindy_app.py
+```
+
+Open the printed address on the phone. Lindy's Wi-Fi address is shown in Booster's app.
+
+How our programs run from the phone:
+1. Lindy in the gantry, remote in hand. Tick the safety box (a program won't start without it).
+2. Set "Stop after" (5 s for first runs) and press **Play motion** (or **Follow me live**). The app answers the
+   program's `yes` prompt; its output shows on the phone.
+3. On the remote: **X** for Custom mode, then **A** to start, exactly as when the program runs from a terminal.
+   **Send Enter** answers the program's other prompts (live follow's calibration).
+4. **Stop program** is Ctrl-C: the program hands Lindy back its own way (Walking). **STOP** is Damping at once.
+
+While a program runs, the app sends Lindy nothing but STOP: the program has the robot, with all its own checks
+(approved policy only, tilt or lost state goes to Damping, joint limits).
+
+## Not yet tested on Lindy
+
+Everything here passes in the simulator and against a fake Booster SDK; none of it has driven the real robot.
+On the first session, check in order, on the gantry: status and battery show; Prepare, Walking, Damping; a
+short walk; head; wave. The SDK calls are the ones in booster_robotics_sdk_python 1.6.5 (`ChangeMode`, `Move`,
+`RotateHead`, `WaveHand`, `Handshake`, `Dance`, `GetUp`, `LieDown`, `GetStatus`, `GetRobotInfo`,
+`B1LowStateSubscriber`, `B1BatteryStateSubscriber`); if Lindy's firmware wants an older SDK, pip install that version.
+
+The page has no password beyond the 6-digit code; use it only on your own Wi-Fi.
+
+## Tests
+
+```bash
+external/sim-venv/bin/python -m unittest app/test_app.py     # Windows: external\sim-venv\Scripts\python
+```
