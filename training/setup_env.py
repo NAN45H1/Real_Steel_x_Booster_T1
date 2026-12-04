@@ -35,7 +35,11 @@ TORCH_GPU = ["torch==2.7.0", "torchvision==0.22.0", "--index-url", "https://down
 TORCH_CPU = ["torch==2.9.1", "--index-url", "https://download.pytorch.org/whl/cpu"]
 SIM_PACKAGES = ["numpy", "mujoco==3.3.7", "scipy", "pyyaml", "onnxruntime",  # booster_deploy's list, minus evdev
                 "stable-baselines3==2.9.2", "gymnasium==1.4.0"]               # MuJoCo training (lindy_mj_train.py)
-NO_RT_CORES = re.compile(r"\b(A100|A800|A30|H100|H800|H200|GH200|B100|B200|B300|V100|P100)\b")
+WARP_VENV = EXTERNAL / "warp-venv"
+TORCH_WARP = ["torch==2.9.1", "--index-url", "https://download.pytorch.org/whl/cu126"]   # CUDA 12.6: GTX 16xx and up
+WARP_PACKAGES = ["mujoco-warp==4.1.0", "warp-lang==1.20.0", "numpy", "scipy", "pyyaml",
+                 "onnxruntime", "gymnasium==1.4.0"]
+NO_RT_CORES =re.compile(r"\b(A100|A800|A30|H100|H800|H200|GH200|B100|B200|B300|V100|P100)\b")
 
 
 class SetupError(Exception):
@@ -210,6 +214,31 @@ def setup_sim():
         "    Train on this PC's CPU:  python training/lindy_mj_train.py motion <csv>   (see training/README.md)")
 
 
+def setup_warp():
+    """GPU training in MuJoCo Warp (lindy_gpu_train.py): any NVIDIA card from the GTX 16 series on (sm_75+)."""
+    EXTERNAL.mkdir(exist_ok=True)
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        raise SetupError("nvidia-smi not found: GPU training needs an NVIDIA GPU with its driver installed.")
+    out = subprocess.run([smi, "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"],
+                         capture_output=True, text=True).stdout
+    for g in parse_nvidia_smi(out):
+        print("   GPU: %s, %.0f GB, driver %s" % g)
+    say("Booster's model files and deploy code")
+    assets = booster("booster_assets")
+    booster("booster_deploy")
+    say("Python environment for GPU training: " + str(WARP_VENV))
+    py = make_venv(WARP_VENV)
+    if not (installed_version(py, "torch") or "").startswith(TORCH_WARP[0].split("==")[1]):
+        pip(py, *TORCH_WARP)
+    pip(py, *WARP_PACKAGES)
+    if not installed_version(py, "booster_assets"):
+        pip(py, "-e", assets)
+    say("Done. Check the GPU env against the CPU one, then train:\n"
+        "     %s -m unittest training/test_mjw_env.py\n"
+        "     python training/lindy_gpu_train.py train <motion>" % venv_python(WARP_VENV).relative_to(REPO))
+
+
 def setup_robot():
     """booster_deploy as its README says: a venv with its requirements; ROS 2 comes from the robot."""
     EXTERNAL.mkdir(exist_ok=True)
@@ -263,14 +292,15 @@ def setup_gpu():
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("machine", choices=("sim", "gpu", "robot"),
-                    help="sim = this laptop, gpu = the NVIDIA PC, robot = Lindy itself")
+    ap.add_argument("machine", choices=("sim", "warp", "gpu", "robot"),
+                    help="sim = CPU (MuJoCo), warp = any NVIDIA GPU (MuJoCo Warp), gpu = an RTX PC (Isaac Lab), "
+                         "robot = Lindy itself")
     args = ap.parse_args(argv)
     if not shutil.which("git"):
         print("git is needed: install it from https://git-scm.com and run this again.")
         return 1
     try:
-        {"sim": setup_sim, "gpu": setup_gpu, "robot": setup_robot}[args.machine]()
+        {"sim": setup_sim, "warp": setup_warp, "gpu": setup_gpu, "robot": setup_robot}[args.machine]()
     except SetupError as e:
         print("\nSTOPPED: %s" % e)
         return 1

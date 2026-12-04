@@ -81,6 +81,27 @@ in MuJoCo is not measured yet: expect overnight runs for a short clip, and train
 What is simpler than booster_train: the critic sees the same observation as the policy (no privileged
 critic), start-frame sampling learns per process, the floor is flat, and there is no undesired-contact term.
 
+## 1b+. The same training on an NVIDIA GPU (MuJoCo Warp), e.g. a GTX 1650
+
+`mjw_env.py` runs mj_env.py's task for thousands of robots at once on the GPU with
+[MuJoCo Warp](https://github.com/google-deepmind/mujoco_warp); `lindy_gpu_train.py` is PPO in PyTorch with
+booster_train's rsl_rl settings. Any NVIDIA card from the GTX 16 series on works (CUDA sm_75+); no RTX needed.
+
+```powershell
+python training/setup_env.py warp                                  # CUDA PyTorch + MuJoCo Warp in external/warp-venv
+python training/lindy_gpu_train.py train boxing_t1                 # motions come from lindy_mj_train.py motion
+python training/lindy_gpu_train.py export boxing_t1                # -> training/policies/boxing_t1/, same format
+python training/lindy_sim2sim.py check training/policies/boxing_t1
+```
+
+- **Speed:** about 38,000 env steps/s with 4,096 robots on a GTX 1650 (1.6 GB of its 4 GB), against about
+  2,000 on a 6-core i5. A checkpoint is saved every 250 iterations (24.6M steps) in `training/logs/mjw/<name>/`.
+- **Same task as the CPU env:** it reads every constant and index map from `mj_env.TrackingEnv`.
+  `test_mjw_env.py` steps both with the same random actions until the robot falls: observations agree to
+  2e-3 and rewards to 1e-4 at every step (`external\warp-venv\Scripts\python.exe -m unittest training/test_mjw_env.py`).
+- Differences from the CPU env: one failure histogram for start sampling shared by all robots (as in
+  booster_train), the critic gets the observation without noise, and physics is float32.
+
 ## 1c. A general policy that follows you
 
 One policy trained on a **library** of many motions instead of one. Its observation only ever holds the
