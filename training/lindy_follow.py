@@ -328,15 +328,27 @@ def frames_of(src):
 
 EXAM2 = {"HARD_LAG_FRAMES": 5, "HARD_JOINT_NOISE": 0.02, "HARD_SHOVE_N": 90.0, "HARD_SHOVE_EVERY": (3.0, 6.0),
          "HARD_FRICTION": (0.5, 1.0)}
+# Exam levels, harder each time (Mike, 2026-12-05: "when the score is high enough change the test and add harder
+# things"). eval_general.ps1 moves up a level once a policy passes the current one twice in a row.
+EXAM_LEVELS = {
+    2: EXAM2,
+    3: {"HARD_LAG_FRAMES": 7, "HARD_JOINT_NOISE": 0.03, "HARD_SHOVE_N": 120.0, "HARD_SHOVE_EVERY": (2.5, 5.0),
+        "HARD_FRICTION": (0.4, 1.0)},
+    4: {"HARD_LAG_FRAMES": 10, "HARD_JOINT_NOISE": 0.04, "HARD_SHOVE_N": 150.0, "HARD_SHOVE_EVERY": (2.0, 4.0),
+        "HARD_FRICTION": (0.35, 1.0)},
+    5: {"HARD_LAG_FRAMES": 12, "HARD_JOINT_NOISE": 0.05, "HARD_SHOVE_N": 180.0, "HARD_SHOVE_EVERY": (1.5, 3.5),
+        "HARD_FRICTION": (0.3, 1.0)},
+}
 
 
-def exam2(policy, motions):
+def exam2(policy, motions, level=2):
     """Exam 2, nothing the policy trained against: motions it never trained on (the held-out pieces), each on
     its own and all chained into one stream, through live_safety, with stronger trouble than --hard: 100 ms
     more lag, 0.02 rad jitter, 90 N shoves every 3-6 s, floor friction down to half, hand weight +-20%.
     Scores balance: a run passes if Lindy never falls (or trips the fall stop)."""
-    saved = {k: globals()[k] for k in EXAM2}
-    globals().update(EXAM2)
+    trouble = EXAM_LEVELS[level]
+    saved = {k: globals()[k] for k in trouble}
+    globals().update(trouble)
     try:
         def doable(frames):
             out = []
@@ -413,6 +425,8 @@ def main(argv=None):
     e2 = sub.add_parser("exam2", help="unseen motions alone and chained, with stronger trouble than live --hard")
     e2.add_argument("policy")
     e2.add_argument("motions", nargs="+", help="T1 motions (.npz) or takes it never trained on")
+    e2.add_argument("--level", type=int, default=2, choices=sorted(EXAM_LEVELS),
+                    help="2 = exam 2; each level up: more lag and jitter, harder and more frequent shoves, slipperier")
     args = ap.parse_args(raw)
 
     if Path(sys.prefix).resolve() != SIM_VENV.resolve():
@@ -423,9 +437,9 @@ def main(argv=None):
         return subprocess.call([str(py), str(Path(__file__).resolve()), *raw])
     sys.path[:0] = [str(DEPLOY), str(TRAINING)]
     if args.cmd == "exam2":
-        passed, total, lines = exam2(load_policy(args.policy), args.motions)
+        passed, total, lines = exam2(load_policy(args.policy), args.motions, args.level)
         print("\n".join(lines))
-        print("Exam 2: %d of %d PASS" % (passed, total))
+        print("Exam level %d: %d of %d PASS" % (args.level, passed, total))
         return 0 if passed == total else 1
     if args.cmd == "live":
         passed, total, lines = live_check(load_policy(args.policy), args.takes, args.torque, args.hard)
