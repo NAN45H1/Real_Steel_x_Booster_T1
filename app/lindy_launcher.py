@@ -97,62 +97,47 @@ class Launcher:
         self.q = queue.Queue()
         self.ssh = self.chan = None
         s = load_settings()
-        root.title("Lindy")
-        root.minsize(640, 560)
+        self.robot_addr = s["robot"]
+        root.title("Lindy launcher")
         pad = {"padx": 6, "pady": 3}
 
-        # 1. Find Lindy -------------------------------------------------------------------------------------------
-        f1 = ttk.LabelFrame(root, text="1. Find Lindy (Bluetooth: laptop next to Lindy)")
-        f1.grid(row=0, column=0, sticky="nsew", padx=8, pady=4)
-        self.scan_btn = ttk.Button(f1, text="Search Bluetooth", command=self.scan)
-        self.scan_btn.grid(row=0, column=0, sticky="w", **pad)
-        self.robot_note = ttk.Label(f1, text="")
-        self.robot_note.grid(row=0, column=1, sticky="w", **pad)
-        self.robots = self._table(f1, 1, ("Robot", "Bluetooth address", "Signal"), (220, 180, 70), 3)
-        self.robots.bind("<<TreeviewSelect>>", lambda e: self._robot_picked())
-        self.robot_addr = s["robot"]
+        wifi = ttk.LabelFrame(root, text="1. Lindy on Wi-Fi (Bluetooth, laptop next to Lindy)")
+        wifi.grid(row=0, column=0, sticky="ew", padx=8, pady=6)
+        ttk.Label(wifi, text="Network").grid(row=0, column=0, sticky="w", **pad)
+        self.ssid = tk.StringVar(value=s["ssid"])
+        self.ssid_box = ttk.Combobox(wifi, textvariable=self.ssid, width=30)
+        self.ssid_box.grid(row=0, column=1, sticky="w", **pad)
+        self.nets_btn = ttk.Button(wifi, text="Networks Lindy sees", command=self.networks)
+        self.nets_btn.grid(row=0, column=2, sticky="w", **pad)
+        self.wifi_pw = self._field(wifi, 1, "Wi-Fi password", "", secret=True)
+        self.join_btn = ttk.Button(wifi, text="Put Lindy on this Wi-Fi", command=self.join)
+        self.join_btn.grid(row=2, column=1, sticky="w", **pad)
+        self.laptop_note = ttk.Label(wifi, text="", foreground="#666")
+        self.laptop_note.grid(row=3, column=0, columnspan=3, sticky="w", **pad)
 
-        # 2. Wi-Fi ------------------------------------------------------------------------------------------------
-        f2 = ttk.LabelFrame(root, text="2. Lindy's Wi-Fi")
-        f2.grid(row=1, column=0, sticky="nsew", padx=8, pady=4)
-        self.nets_btn = ttk.Button(f2, text="Show networks Lindy sees", command=self.networks)
-        self.nets_btn.grid(row=0, column=0, sticky="w", **pad)
-        self.laptop_note = ttk.Label(f2, text="")
-        self.laptop_note.grid(row=0, column=1, columnspan=2, sticky="w", **pad)
-        self.nets = self._table(f2, 1, ("Network", "Signal", "Lock", "Lindy"), (240, 70, 70, 90), 5)
-        self.nets.bind("<<TreeviewSelect>>", lambda e: self._net_picked())
-        self.ssid = self._field(f2, 2, "Network", s["ssid"])
-        self.wifi_pw = self._field(f2, 3, "Wi-Fi password", "", secret=True)
-        self.join_btn = ttk.Button(f2, text="Connect Lindy to this network", command=self.join)
-        self.join_btn.grid(row=4, column=1, sticky="w", **pad)
-
-        # 3. Control ----------------------------------------------------------------------------------------------
-        f3 = ttk.LabelFrame(root, text="3. Control Lindy (our app)")
-        f3.grid(row=2, column=0, sticky="nsew", padx=8, pady=4)
-        self.ip = self._field(f3, 0, "Lindy's address", s["ip"])
-        self.find_btn = ttk.Button(f3, text="Find on Wi-Fi", command=self.find)
-        self.find_btn.grid(row=0, column=2, sticky="w", **pad)
-        self.user = self._field(f3, 1, "Login", s["user"])
-        self.ssh_pw = self._field(f3, 2, "Lindy's password", "", secret=True)
-        self.code = self._field(f3, 3, "App code", s["code"])
-        row = ttk.Frame(f3)
+        app = ttk.LabelFrame(root, text="2. Our app on Lindy (SSH)")
+        app.grid(row=1, column=0, sticky="ew", padx=8, pady=6)
+        self.ip = self._field(app, 0, "Lindy's address", s["ip"])
+        self.find_btn = ttk.Button(app, text="Find Lindy", command=self.find)
+        self.find_btn.grid(row=0, column=2, **pad)
+        self.user = self._field(app, 1, "Login", s["user"])
+        self.ssh_pw = self._field(app, 2, "Lindy's password", "", secret=True)
+        self.code = self._field(app, 3, "App code", s["code"])
+        row = ttk.Frame(app)
         row.grid(row=4, column=0, columnspan=3, sticky="w", **pad)
-        self.start_btn = ttk.Button(row, text="Start and control", command=self.start)
+        self.start_btn = ttk.Button(row, text="Start app", command=self.start)
         self.stop_btn = ttk.Button(row, text="Stop app", command=self.stop, state="disabled")
-        self.open_btn = ttk.Button(row, text="Open control page", command=self.open_page)
+        self.open_btn = ttk.Button(row, text="Open app", command=self.open_page)
         self.update_btn = ttk.Button(row, text="Copy new version to Lindy", command=self.update)
-        for b in (self.start_btn, self.stop_btn, self.open_btn, self.update_btn):
+        self.skills_btn = ttk.Button(row, text="Set up skills (once)", command=self.setup_skills)
+        for b in (self.start_btn, self.stop_btn, self.open_btn, self.update_btn, self.skills_btn):
             b.pack(side="left", padx=3)
-        self.skills_btn = ttk.Button(f3, text="Set up our skills on Lindy (once)", command=self.setup_skills)
-        self.skills_btn.grid(row=6, column=0, columnspan=2, sticky="w", **pad)
-        ttk.Label(f3, text="Needed for our motions, live follow and arm follow; Lindy needs internet.",
-                  foreground="#666").grid(row=7, column=0, columnspan=3, sticky="w", **pad)
-        ttk.Label(f3, text="Before driving: emergency stop released, Lindy in the gantry, remote in hand.",
+        ttk.Label(app, text="Before driving: emergency stop released, Lindy in the gantry, remote in hand.",
                   foreground="#a40").grid(row=5, column=0, columnspan=3, sticky="w", **pad)
 
-        self.log = tk.Text(root, height=9, state="disabled", font=("Consolas", 9))
-        self.log.grid(row=3, column=0, sticky="nsew", padx=8, pady=4)
-        root.rowconfigure(3, weight=1)
+        self.log = tk.Text(root, height=16, width=90, state="disabled", font=("Consolas", 9))
+        self.log.grid(row=2, column=0, sticky="nsew", padx=8, pady=6)
+        root.rowconfigure(2, weight=1)
         root.columnconfigure(0, weight=1)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self._drain)
@@ -164,15 +149,6 @@ class Launcher:
         ttk.Entry(parent, textvariable=var, width=32, show="•" if secret else "").grid(
             row=row, column=1, sticky="w", padx=6, pady=3)
         return var
-
-    def _table(self, parent, row, columns, widths, height):
-        t = ttk.Treeview(parent, columns=columns, show="headings", height=height, selectmode="browse")
-        for c, w in zip(columns, widths):
-            t.heading(c, text=c, anchor="w")
-            t.column(c, width=w, anchor="w")
-        t.grid(row=row, column=0, columnspan=3, sticky="ew", padx=6, pady=3)
-        parent.columnconfigure(2, weight=1)
-        return t
 
     # -- log, threads ----------------------------------------------------------------------------------------------
     def say(self, text):
@@ -226,89 +202,57 @@ class Launcher:
                 text="This laptop is on: %s" % (net or "no Wi-Fi")))
         threading.Thread(target=work, daemon=True).start()
 
-    # -- 1. find Lindy over Bluetooth ------------------------------------------------------------------------------
-    def scan(self):
-        def work():
-            self.say("Searching Bluetooth for Booster robots (8 s)...")
-            robots = asyncio.run(scan_robots())
+    # -- 1. Wi-Fi over Bluetooth -----------------------------------------------------------------------------------
+    def ble(self, job):
+        """Run job(lindy) on Lindy over Bluetooth: the robot used last time, else the nearest one found."""
+        async def go():
+            if self.robot_addr:
+                try:
+                    return await with_robot(self.robot_addr, job)
+                except Exception:
+                    self.say("Lindy isn't at its last Bluetooth address; searching...")
+            self.say("Searching Bluetooth for Lindy (8 s)...")
+            robots = await scan_robots()
+            if not robots:
+                raise RuntimeError("no Booster robot found. Is Lindy on, and this laptop's Bluetooth on?")
+            name, self.robot_addr, rssi = robots[0]
+            self.say("Found %s, signal %d dBm." % (name, rssi))
+            self.ui(self.save)
+            return await with_robot(self.robot_addr, job)
+        return asyncio.run(go())
 
-            def show():
-                self.robots.delete(*self.robots.get_children())
-                for name, address, rssi in robots:
-                    self.robots.insert("", "end", iid=address, values=(name, address, "%d dBm" % rssi))
-                if robots:
-                    pick = self.robot_addr if self.robot_addr in [r[1] for r in robots] else robots[0][1]
-                    self.robots.selection_set(pick)
-            self.ui(show)
-            self.say("Found %d robot(s)." % len(robots) if robots else
-                     "No Booster robot found. Is Lindy on, and this laptop's Bluetooth on and near it?")
-        self.background(work, self.scan_btn)
-
-    def _robot_picked(self):
-        sel = self.robots.selection()
-        if sel:
-            self.robot_addr = sel[0]
-            self.robot_note.configure(text="Using: %s" % self.robots.item(sel[0])["values"][0])
-            self.save()
-
-    def _need_robot(self):
-        if not self.robot_addr:
-            self.say("Press 'Search Bluetooth' and pick Lindy first.")
-            return False
-        return True
-
-    # -- 2. Wi-Fi --------------------------------------------------------------------------------------------------
     def networks(self):
-        if not self._need_robot():
-            return
-        address = self.robot_addr
         self.refresh_laptop()
 
         def work():
             self.say("Asking Lindy which networks it sees...")
-            nets = asyncio.run(with_robot(address, lambda lindy: lindy.wifi()))
-            nets.sort(key=lambda w: (not w["connected"], -w["signal"]))
-
-            def show():
-                self.nets.delete(*self.nets.get_children())
-                for i, w in enumerate(nets):
-                    if w["name"]:
-                        self.nets.insert("", "end", iid=str(i), values=(
-                            w["name"], "%d dBm" % w["signal"], "open" if w["open"] else "locked",
-                            "connected" if w["connected"] else ""))
-            self.ui(show)
+            nets = sorted(self.ble(lambda lindy: lindy.wifi()), key=lambda w: (not w["connected"], -w["signal"]))
+            names = list(dict.fromkeys(w["name"] for w in nets if w["name"]))
             now = [w["name"] for w in nets if w["connected"]]
-            self.say("Lindy sees %d networks; it is on: %s" % (len(nets), now[0] if now else "none"))
-        self.background(work, self.nets_btn)
-
-    def _net_picked(self):
-        sel = self.nets.selection()
-        if sel:
-            self.ssid.set(self.nets.item(sel[0])["values"][0])
+            self.say("Lindy sees %d networks and is on: %s. Pick one in the Network list." % (
+                len(names), now[0] if now else "none"))
+            self.ui(lambda: self.ssid_box.configure(values=names))
+        self.background(work, self.nets_btn, self.join_btn)
 
     def join(self):
-        if not self._need_robot():
-            return
-        ssid, pw, address = self.ssid.get().strip(), self.wifi_pw.get(), self.robot_addr
+        ssid, pw = self.ssid.get().strip(), self.wifi_pw.get()
         if not ssid:
-            return self.say("Pick a network first.")
+            return self.say("Pick or type the network first.")
         self.save()
 
         def work():
-            self.say("Connecting Lindy to %s (up to 30 s)..." % ssid)
-            ip = asyncio.run(with_robot(address, lambda lindy: lindy.join(ssid, pw)))
+            self.say("Putting Lindy on %s (up to 30 s)..." % ssid)
+            ip = self.ble(lambda lindy: lindy.join(ssid, pw))
             self.say("Lindy is on %s. Its address: %s" % (ssid, ip or "not given"))
             if ip:
                 self.ui(lambda: (self.ip.set(ip), self.save()))
             net = laptop_wifi()
             self.ui(lambda: self.laptop_note.configure(text="This laptop is on: %s" % (net or "no Wi-Fi")))
-            if net != ssid:
-                self.say("Now put this laptop (and your phone) on %s too: Wi-Fi icon in the taskbar." % ssid)
-            else:
-                self.say("This laptop is on %s too. Next: step 3." % ssid)
-        self.background(work, self.join_btn)
+            self.say("This laptop is on %s too. Next: Start app." % ssid if net == ssid else
+                     "Now put this laptop (and your phone) on %s too: Wi-Fi icon in the taskbar." % ssid)
+        self.background(work, self.join_btn, self.nets_btn)
 
-    # -- 3. our app over SSH ---------------------------------------------------------------------------------------
+    # -- 2. our app over SSH ---------------------------------------------------------------------------------------
     def find(self):
         def work():
             mine = my_ip()
