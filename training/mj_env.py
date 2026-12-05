@@ -55,6 +55,8 @@ OBS_NOISE = {"ori": 0.05, "ang_vel": 0.2, "joint_pos": 0.01, "joint_vel": 0.5}
 # the target itself is noisy live: suit and retargeting jitter on the joint angles, and the joint speeds are
 # frame-to-frame differences of them (live_suit.LiveTarget). Trained with this on top of the robot's own noise.
 CMD_NOISE = {"joint_pos": 0.02, "joint_vel": 1.5}
+CMD_LAG_FRAMES = (0, 5)   # GPU training: the policy sees the target 0-5 frames (0-100 ms) late, per episode, as the
+                          # suit stream will be; rewards still use the current frame (2026-12-06)
 REWARD_STD = {"anchor_pos": 0.3, "anchor_ori": 0.4, "body_pos": 0.3, "body_ori": 0.4, "body_lin_vel": 1.0,
               "body_ang_vel": 3.14}
 REWARD_WEIGHT = {"anchor_pos": 0.5, "anchor_ori": 0.5, "body_pos": 1.0, "body_ori": 1.0, "body_lin_vel": 1.0,

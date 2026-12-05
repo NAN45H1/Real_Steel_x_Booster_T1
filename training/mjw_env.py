@@ -20,7 +20,7 @@ import mujoco_warp as mjw
 
 import lindy_robot
 import mj_env
-from mj_env import (CMD_NOISE, ADAPTIVE_KERNEL, ADAPTIVE_UNIFORM, ANCHOR_ORI_LIMIT, ANCHOR_Z_LIMIT, BIN_SECONDS, DECIMATION,
+from mj_env import (CMD_NOISE, CMD_LAG_FRAMES, ADAPTIVE_KERNEL, ADAPTIVE_UNIFORM, ANCHOR_ORI_LIMIT, ANCHOR_Z_LIMIT, BIN_SECONDS, DECIMATION,
                     DELAY_STEPS, EE_Z_LIMIT, EPISODE_SECONDS, FRICTION_RANGE, JOINT_POS_RANGE, MASS_SCALE, OBS_NOISE,
                     OBS_SIZE, POLICY_DT, POSE_RANGE, PUSH_INTERVAL, REWARD_STD, REWARD_WEIGHT, TRUNK_COM_RANGE,
                     VELOCITY_RANGE)
@@ -153,6 +153,7 @@ class WarpTrackingEnv:
         z = lambda *s, dtype=f32: torch.zeros((n,) + s, dtype=dtype, device=dev)  # noqa: E731
         self.clip, self.t, self.steps = z(dtype=torch.long), z(dtype=torch.long), z(dtype=torch.long)
         self.delay = z(dtype=torch.long)
+        self.cmd_lag = z(dtype=torch.long)   # frames the policy's target lags behind (training only)
         self.next_push = z()
         self.last_action, self.prev_action = z(23), z(23)
         self.targets = z(3, 23)          # joint targets (mj order) of the last 3 policy steps, newest last
@@ -209,6 +210,8 @@ class WarpTrackingEnv:
         mjw.reset_data(self.m, self.d, reset=wp.from_torch(mask))
         c, t = self._start(k)
         self.clip[ids], self.t[ids] = c, t
+        self.cmd_lag[ids] = torch.randint(CMD_LAG_FRAMES[0], CMD_LAG_FRAMES[1] + 1, (k,), generator=self.gen,
+                                          device=self.dev)
         f = self.clip_start[c] + t
         a = self.anchor_motion
         root_pos, root_q = self.m_body_pos[f, a].clone(), self.m_body_quat[f, a].clone()
@@ -272,7 +275,11 @@ class WarpTrackingEnv:
         f = self._frame()
         args = (self.m_joint_pos[f], self.m_joint_vel[f], self.m_body_quat[f, self.anchor_motion])
         clean = self.observe(*args, noise=False)
-        return (self.observe(*args, noise=True) if self.train else clean), clean
+        if not self.train:
+            return clean, clean
+        g = torch.maximum(f - self.cmd_lag, self.clip_start[self.clip])   # the suit's target, late
+        late = (self.m_joint_pos[g], self.m_joint_vel[g], self.m_body_quat[g, self.anchor_motion])
+        return self.observe(*late, noise=True), clean
 
     def _robot_bodies(self):
         ids = self.track_mj
