@@ -1,0 +1,91 @@
+"""The safety filter between a live policy and Lindy's motors (lindy_live.py), and the checks that stop it.
+
+Every 50 Hz step, the policy's joint targets go through SafetyFilter before they reach the motors:
+  1. ramp-in: for the first RAMP_SECONDS the targets blend from where Lindy stands to the policy's targets;
+  2. speed: no target moves more than MAX_SPEED rad/s (a suit glitch or a policy spike can't snap a joint);
+  3. torque: no target is further from the joint than torque_fraction * effort limit / stiffness, so the PD
+     torque the motor is asked for at that moment stays under that fraction of its limit (0.7 for first runs);
+  4. joint limits: LIMIT_MARGIN inside each limit (lindy_deploy.py's bounds).
+problem() says when to stop following altogether: the trunk tilted more than OFF_TARGET_LIMIT away from where
+the suit wants it (Lindy is falling), the trunk tilted over TILT_LIMIT at all (for first runs: also stops when
+YOU lean over that far), or no suit frame for STREAM_TIMEOUT. Lindy then goes to Damping (tilt) or Booster's
+Walking mode (suit lost).
+
+`python training/lindy_follow.py safety <policy> <take>` checks all of this in MuJoCo by breaking things on
+purpose: the suit cutting out, a glitched suit frame, a shove, and a shove hard enough to tip Lindy over.
+"""
+import math
+
+import numpy as np
+
+RAMP_SECONDS = 2.0
+MAX_SPEED = 12.0         # rad/s per joint target: above the training library's 99.9th percentile (10), so it only catches glitches
+TORQUE_FRACTION = 0.7    # of each motor's effort limit, for the first real runs (1.0 = what the policy trained with;
+                         # at 0.5 a 40 N shove already tipped it in MuJoCo, at 0.7 it rides that out)
+TILT_LIMIT = 0.6         # rad of trunk roll or pitch, as lindy_deploy.py (the robot's own check uses this too)
+OFF_TARGET_LIMIT = 0.7   # rad between Lindy's trunk up-axis and the target's. Booster's own dance policy leans ~29 deg off
+                         # its target and recovers; 40 deg still stops a real fall in MuJoCo before the trunk is low
+STREAM_TIMEOUT = 0.25    # s without a suit frame, as live_suit.py
+
+
+class SafetyFilter:
+    """Joint targets (any fixed joint order, numpy) -> targets that are safe to send. `lo`, `hi`, `kp` and
+    `effort` are per joint in that order."""
+
+    def __init__(self, lo, hi, kp, effort, dt, torque_fraction=TORQUE_FRACTION, max_speed=MAX_SPEED,
+                 ramp=RAMP_SECONDS):
+        self.lo, self.hi = np.asarray(lo, float), np.asarray(hi, float)
+        self.reach = torque_fraction * np.asarray(effort, float) / np.asarray(kp, float)
+        self.step = max_speed * dt
+        self.dt, self.ramp = dt, ramp
+        self.start_pose = self.prev = None
+        self.t = 0.0
+
+    def start(self, q):
+        """Call once with the joint positions Lindy is standing in when following starts."""
+        self.start_pose = np.clip(np.asarray(q, float), self.lo, self.hi)
+        self.prev = self.start_pose.copy()
+        self.t = 0.0
+
+    def __call__(self, targets, q):
+        targets, q = np.asarray(targets, float), np.asarray(q, float)
+        self.t += self.dt
+        if self.ramp > 0:
+            a = min(1.0, self.t / self.ramp)
+            targets = self.start_pose + a * (targets - self.start_pose)
+        targets = np.clip(targets, self.prev - self.step, self.prev + self.step)
+        targets = np.clip(targets, q - self.reach, q + self.reach)
+        targets = np.clip(targets, self.lo, self.hi)
+        self.prev = targets
+        return targets
+
+
+def tilt(quat_wxyz):
+    """Trunk roll and pitch (rad) from its orientation quaternion (w, x, y, z)."""
+    w, x, y, z = quat_wxyz
+    roll = math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
+    pitch = math.asin(max(-1.0, min(1.0, 2 * (w * y - z * x))))
+    return roll, pitch
+
+
+def up_axis(quat_wxyz):
+    """The trunk's up axis in its own heading frame (so a different heading doesn't count as tilt)."""
+    w, x, y, z = quat_wxyz
+    up = np.array([2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)])
+    yaw = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    c, s = math.cos(yaw), math.sin(yaw)
+    return np.array([c * up[0] + s * up[1], -s * up[0] + c * up[1], up[2]])
+
+
+def problem(quat_wxyz, stream_age, target_quat_wxyz=None):
+    """Why following must stop now, or None."""
+    if target_quat_wxyz is not None:
+        off = math.acos(max(-1.0, min(1.0, float(up_axis(quat_wxyz) @ up_axis(target_quat_wxyz)))))
+        if off > OFF_TARGET_LIMIT:
+            return "trunk %.0f deg off the target (falling)" % math.degrees(off)
+    roll, pitch = tilt(quat_wxyz)
+    if abs(roll) > TILT_LIMIT or abs(pitch) > TILT_LIMIT:
+        return "trunk tilted %.0f deg" % math.degrees(max(abs(roll), abs(pitch)))
+    if stream_age > STREAM_TIMEOUT:
+        return "no suit frame for %.2f s" % stream_age
+    return None

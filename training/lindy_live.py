@@ -17,7 +17,10 @@ What happens:
      Stand the way you calibrated, then A (or r): Lindy follows you.
   4. Ctrl-C, --seconds reached, or the suit stream lost for 0.25 s: Booster's Walking mode takes over.
 
-Safety: everything lindy_deploy.py does (joint targets inside the limits, tilt / lost robot state / wrong
+Safety: live_safety.py's filter on every joint target (2 s ramp-in from the standing pose, a speed limit
+against suit glitches, motor torque capped at --torque of its limit, 0.7 by default, and the joint limits);
+a stop when the trunk is 0.7 rad off where the suit wants it (falling): Damping on Lindy; plus everything
+lindy_deploy.py does (joint targets inside the limits, tilt / lost robot state / wrong
 robot -> Damping mode at once, booster_deploy's stop when the trunk is >60 deg off the target), plus the
 stream-loss handback. Lindy on the gantry, remote in hand, nobody within reach.
 """
@@ -51,7 +54,7 @@ def approved_policy(folder):
     return policy
 
 
-def live_policy_class(base, port, actor, calibration, seconds):
+def live_policy_class(base, port, actor, calibration, seconds, torque_fraction):
     """booster_deploy's BeyondMimic policy with the target taken from the suit, live, instead of a motion file."""
     import numpy as np
     import torch
@@ -59,8 +62,9 @@ def live_policy_class(base, port, actor, calibration, seconds):
     from booster_deploy.utils.isaaclab import math as lab_math
     from booster_deploy.utils.policy_runner import create_policy_runner
     import live_suit
+    import live_safety
 
-    lo, hi = (torch.tensor(b, dtype=torch.float32) for b in deploy.limit_bounds())
+    lo, hi = deploy.limit_bounds()
 
     class LiveFollowPolicy(base):
         # booster_deploy resolves paths next to the policy class's module file.
@@ -81,12 +85,17 @@ def live_policy_class(base, port, actor, calibration, seconds):
             self.target = live_suit.LiveTarget(self.robot.data.real2sim_joint_indexes, controller.cfg.policy_dt)
             self.end_frame = None if seconds is None else int(round(seconds / controller.cfg.policy_dt))
             self.stream_lost = None
+            r = self.robot
+            self.safe = live_safety.SafetyFilter(lo, hi, np.asarray(r.joint_stiffness, float),
+                                                 np.asarray(r.effort_limit, float), controller.cfg.policy_dt,
+                                                 torque_fraction=torque_fraction)
 
         def reset(self):
             self.init_root_yaw_quat_w_inv = lab_math.quat_inv(lab_math.yaw_quat_zxy(self.robot.data.root_quat_w))
             self.current_frame = 0
             self.last_action = torch.zeros(self.robot.num_joints, dtype=torch.float32, device=self.cfg.device)
             self.last_targets = self.robot.data.joint_pos.clone()
+            self.safe.start(self.robot.data.joint_pos.cpu().numpy())
             self._update(self.suit.wait())
 
         def _update(self, bones):
@@ -103,7 +112,16 @@ def live_policy_class(base, port, actor, calibration, seconds):
 
         def inference(self):
             try:
-                targets = torch.clamp(super().inference(), lo.to(self.cfg.device), hi.to(self.cfg.device))
+                raw = super().inference()
+                q = self.robot.data.joint_pos.cpu().numpy()
+                targets = torch.tensor(self.safe(raw.cpu().numpy(), q), dtype=raw.dtype, device=raw.device)
+                why = live_safety.problem(self.robot.data.root_quat_w.cpu().numpy(), 0.0,
+                                          self.cmd_root_quat_w.cpu().numpy())
+                if why:   # falling, or tilted past TILT_LIMIT (on Lindy the portal checks the IMU for that too)
+                    print("\nSafety stop: %s." % why)
+                    stop = getattr(self.controller, "_safety_stop", None)   # on Lindy: Damping mode
+                    stop(why) if stop else self.controller.stop()
+                    return self.last_targets
             except live_suit.StreamLost as e:
                 self.stream_lost = str(e)
                 print("\nSuit stream lost (%s): handing Lindy back." % e)
@@ -117,11 +135,15 @@ def live_policy_class(base, port, actor, calibration, seconds):
     return LiveFollowPolicy
 
 
-def make_task(policy, port, actor, calibration, seconds):
+def make_task(policy, port, actor, calibration, seconds, torque_fraction=None):
+    if torque_fraction is None:
+        import live_safety
+        torque_fraction = live_safety.TORQUE_FRACTION
     cfg = sim.load_task(ghost=False)  # Booster's T1 BeyondMimic config: robot, gains, action scale
     cfg.policy.checkpoint_path = str(Path(policy).resolve())
     cfg.policy.stop_at_motion_end = False
-    cfg.policy.constructor = live_policy_class(cfg.policy.constructor, port, actor, calibration, seconds)
+    cfg.policy.constructor = live_policy_class(cfg.policy.constructor, port, actor, calibration, seconds,
+                                              torque_fraction)
     return cfg
 
 
@@ -158,6 +180,8 @@ def main(argv=None):
     ap.add_argument("--seconds", type=float, help="hand back after SECONDS (use it for the first runs)")
     ap.add_argument("--port", type=int, default=14043, help="Rokoko Studio Custom stream port")
     ap.add_argument("--actor", help="Rokoko actor name (default: the first with every bone)")
+    ap.add_argument("--torque", type=float, default=None,
+                    help="cap motor torque at this fraction of its limit (default live_safety.TORQUE_FRACTION, 0.7)")
     args = ap.parse_args(raw)
     if args.seconds is not None and args.seconds <= 0:
         ap.error("--seconds must be positive")
@@ -181,7 +205,11 @@ def main(argv=None):
     policy = approved_policy(args.policy)
     _confirm(policy, args.seconds, on_robot=not args.sim)
     calibration = calibrate(args.port, args.actor)
-    cfg = make_task(policy, args.port, args.actor, calibration, args.seconds)
+    import live_safety
+    torque = live_safety.TORQUE_FRACTION if args.torque is None else args.torque
+    if not 0.2 <= torque <= 1.0:
+        ap.error("--torque must be between 0.2 and 1.0")
+    cfg = make_task(policy, args.port, args.actor, calibration, args.seconds, torque)
 
     if args.sim:
         from booster_deploy.controllers.mujoco_controller import MujocoController

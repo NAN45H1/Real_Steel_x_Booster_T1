@@ -91,6 +91,119 @@ def follow(policy, frames, watch=False):
             "passed": fell_at is None and err <= MAX_JOINT_ERROR}
 
 
+def follow_safe(policy, frames, torque_fraction, fault=None, watch=False):
+    """follow() with live_safety's filter and stops, as lindy_live.py runs, and one fault injected on purpose:
+    ("cutout", t): no suit frames from t s on; ("glitch", t): one suit frame with every arm joint 1 rad off;
+    ("shove", t, newtons): a 0.2 s sideways shove on the trunk. Returns numbers incl. why and when it stopped."""
+    import numpy as np
+    import mujoco
+    import mj_env
+    import live_suit
+    import live_safety
+    import lindy_deploy
+    env = mj_env.TrackingEnv(train=False)
+    env.reset_standing()
+    target = live_suit.LiveTarget(env.sim2mj, mj_env.POLICY_DT)
+    lo, hi = lindy_deploy.limit_bounds()
+    safe = live_safety.SafetyFilter(lo, hi, env.kp, env.effort, mj_env.POLICY_DT, torque_fraction=torque_fraction)
+    safe.start(env.data.qpos[7:])
+    trunk_id = env.model.body("Trunk").id if mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, "Trunk") >= 0 else 1
+    arms = [i for i, n in enumerate(env.model.joint(j).name for j in range(1, env.model.njnt))
+            if "shoulder" in n.lower() or "elbow" in n.lower()]
+    viewer = None
+    if watch:
+        import mujoco.viewer
+        viewer = mujoco.viewer.launch_passive(env.model, env.data)
+    errors, low, fell_at, stop, n, last_frame = [], math.inf, None, None, 0, 0.0
+    max_torque, max_speed, prev_sent = 0.0, 0.0, None
+    damping_from = None
+    frames = iter(frames)
+    joints = speed = trunk = None
+    try:
+        while True:
+            tick = time.monotonic()
+            now = n * mj_env.POLICY_DT
+            qpos = None if (fault and fault[0] == "cutout" and now >= fault[1]) else next(frames, "end")
+            if isinstance(qpos, str):
+                break
+            if qpos is not None:
+                last_frame = now
+                qpos = np.array(qpos, float)
+                if fault and fault[0] == "glitch" and abs(now - fault[1]) < mj_env.POLICY_DT / 2:
+                    qpos[7:][arms] += 1.0
+                joints, speed, trunk = target(qpos)
+            d = env.data
+            env.data.xfrc_applied[:] = 0
+            if fault and fault[0] == "shove" and fault[1] <= now < fault[1] + 0.2:
+                d.xfrc_applied[trunk_id, 1] = fault[2]
+            if stop is None:
+                stop = live_safety.problem(d.qpos[3:7], now - last_frame, trunk)
+                if stop is not None:
+                    damping_from = now
+            if stop is None:
+                action = policy(env.observe(joints, speed, trunk))
+                raw = env.default_sim + np.asarray(action, float) * env.action_scale_sim
+                sent = safe(raw[env.mj2sim], d.qpos[7:])
+                max_torque = max(max_torque, float(np.max(np.abs(env.kp * (sent - d.qpos[7:])) / env.effort)))
+                if prev_sent is not None:
+                    max_speed = max(max_speed, float(np.max(np.abs(sent - prev_sent))) / mj_env.POLICY_DT)
+                prev_sent = sent
+                env._pd_steps(sent)
+                env.steps += 1
+                env.prev_action, env.last_action = env.last_action, np.asarray(action, float)
+                errors.append(float(np.abs(d.qpos[7:][env.sim2mj] - joints).mean()))
+            else:   # Damping mode: motors only resist motion (on Lindy: the gantry holds it)
+                for _ in range(mj_env.DECIMATION):
+                    d.ctrl[:] = -env.kd * d.qvel[6:]
+                    mujoco.mj_step(env.model, d)
+            z = float(d.qpos[2])
+            low = min(low, z)
+            n += 1
+            if z < MIN_TRUNK_HEIGHT and fell_at is None:
+                fell_at = n * mj_env.POLICY_DT
+            if stop is not None and n * mj_env.POLICY_DT > damping_from + 1.0:
+                break
+            if viewer is not None:
+                if not viewer.is_running():
+                    break
+                viewer.cam.lookat[:] = d.qpos[:3]
+                viewer.sync()
+                time.sleep(max(0.0, mj_env.POLICY_DT - (time.monotonic() - tick)))
+    finally:
+        if viewer is not None:
+            viewer.close()
+    return {"seconds": n * mj_env.POLICY_DT, "lowest_trunk": low, "fell_at": fell_at, "stop": stop,
+            "stopped_at": damping_from, "max_torque_fraction": max_torque, "max_target_speed": max_speed,
+            "mean_joint_error": float(np.mean(errors)) if errors else float("nan")}
+
+
+SAFETY_FAULTS = [("none", None), ("glitched suit frame", ("glitch", 8.0)), ("shove 40 N", ("shove", 8.0, 40.0)),
+                 ("shove 150 N", ("shove", 8.0, 150.0)),
+                 ("suit cuts out", ("cutout", 8.0)), ("shove 1500 N", ("shove", 8.0, 1500.0))]
+
+
+def safety_check(policy, take, torque_fraction, watch=False, seconds=16.0):
+    """Every SAFETY_FAULTS case on the first `seconds` of a take (faults at 8 s); prints what happened. True if
+    every case behaved. Use a take where you stay under live_safety.TILT_LIMIT of lean for that long."""
+    import itertools
+    ok_all = True
+    for name, fault in SAFETY_FAULTS:
+        frames = itertools.islice(take_frames(take), int(seconds * 50))
+        r = follow_safe(policy, frames, torque_fraction, fault, watch)
+        if fault is None or fault[0] == "glitch" or (fault[0] == "shove" and fault[2] < 100):
+            ok = r["stop"] is None and r["fell_at"] is None      # must ride it out
+        elif fault[0] == "cutout":
+            ok = r["stop"] is not None and r["stopped_at"] - fault[1] <= 0.30
+        else:
+            ok = r["stop"] is not None and (r["fell_at"] is None or r["fell_at"] > r["stopped_at"])  # a real fall: stop first
+        ok_all &= ok
+        print("%-20s %s  ran %.1f s, stop: %s%s, peak torque %.0f%% of limit, fastest target %.1f rad/s, %.3f rad off"
+              % (name, "OK  " if ok else "BAD ", r["seconds"], r["stop"] or "none",
+                 " at %.2f s" % r["stopped_at"] if r["stop"] else "", 100 * r["max_torque_fraction"],
+                 r["max_target_speed"], r["mean_joint_error"]))
+    return ok_all
+
+
 def report(r):
     print("Ran    : %.1f s" % r["seconds"])
     print("Trunk  : lowest %.2f m" % r["lowest_trunk"])
@@ -144,6 +257,11 @@ def main(argv=None):
     t.add_argument("policy")
     t.add_argument("take")
     t.add_argument("--watch", action="store_true")
+    sf = sub.add_parser("safety", help="live_safety.py's filter and stops, with faults injected, on a take")
+    sf.add_argument("policy")
+    sf.add_argument("take")
+    sf.add_argument("--torque", type=float, default=0.7, help="torque fraction (as live_safety.TORQUE_FRACTION)")
+    sf.add_argument("--watch", action="store_true")
     args = ap.parse_args(raw)
 
     if Path(sys.prefix).resolve() != SIM_VENV.resolve():
@@ -153,6 +271,8 @@ def main(argv=None):
             return 1
         return subprocess.call([str(py), str(Path(__file__).resolve()), *raw])
     sys.path[:0] = [str(DEPLOY), str(TRAINING)]
+    if args.cmd == "safety":
+        return 0 if safety_check(load_policy(args.policy), args.take, args.torque, args.watch) else 1
     source = args.take if args.cmd == "take" else args.motion
     frames = take_frames(source) if args.cmd == "take" else motion_frames(source)
     r = follow(load_policy(args.policy), frames, watch=args.watch)
