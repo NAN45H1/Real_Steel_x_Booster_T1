@@ -490,7 +490,7 @@ async function start() {
   setInterval(poll, 500);
   frameLoop();
 }
-if (!code) showGate(); else start();
+start();  // the app answers 401 when it wants a code
 document.addEventListener("visibilitychange", () => { if (document.hidden && held.size) { held.clear(); drive.vx = drive.vy = drive.vyaw = 0; sendDrive(); } });
 </script>
 </body>

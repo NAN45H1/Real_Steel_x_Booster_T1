@@ -241,7 +241,7 @@ def make_handler(app, code):
 
         def _authorized(self):
             query = parse_qs(urlsplit(self.path).query)
-            if self.headers.get("X-Lindy-Code") == code or query.get("code") == [code]:
+            if code is None or self.headers.get("X-Lindy-Code") == code or query.get("code") == [code]:
                 return True
             self._send(401, {"error": "wrong code"})
             return False
@@ -306,7 +306,10 @@ def main(argv=None):
     ap.add_argument("--sim", action="store_true", help="a MuJoCo Lindy on this PC instead of the robot")
     ap.add_argument("--net", default="127.0.0.1", help="network interface/IP for the Booster SDK (on Lindy)")
     ap.add_argument("--port", type=int, default=8080, help="web port (default 8080)")
-    ap.add_argument("--code", help="the 6-digit code the page asks for (default: a new random one)")
+    who = ap.add_mutually_exclusive_group()
+    who.add_argument("--code", help="the 6-digit code the page asks for (default: a new random one)")
+    who.add_argument("--no-code", action="store_true",
+                     help="no code: anyone on the same Wi-Fi can open the page and drive Lindy, as with Booster's app")
     args = ap.parse_args(raw)
 
     if args.sim:
@@ -320,11 +323,12 @@ def main(argv=None):
     else:
         robot = robots.RealLindy(args.net)
 
-    code = args.code or "%06d" % secrets.randbelow(10 ** 6)
+    code = None if args.no_code else args.code or "%06d" % secrets.randbelow(10 ** 6)
     app = App(robot, args.sim)
     server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(app, code))
     print("Lindy app (%s) running." % ("MuJoCo simulator" if args.sim else "real robot"))
-    print("On your phone (same Wi-Fi), open:  http://%s:%d   code: %s" % (lan_address(), args.port, code))
+    print("On your phone (same Wi-Fi), open:  http://%s:%d   %s" % (
+        lan_address(), args.port, "no code: anyone on this Wi-Fi can drive Lindy" if code is None else "code: " + code))
     print("Ctrl-C here stops the app.")
     try:
         server.serve_forever()

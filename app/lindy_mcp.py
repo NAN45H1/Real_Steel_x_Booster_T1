@@ -134,7 +134,7 @@ def make_server(lindy):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="http://localhost:8080", help="the Lindy app's address")
-    ap.add_argument("--code", required=True, help="the app's 6-digit code")
+    ap.add_argument("--code", default="", help="the app's 6-digit code (leave out if the app runs with --no-code)")
     args = ap.parse_args(argv)
     make_server(Lindy(args.url, args.code)).run("stdio")
 

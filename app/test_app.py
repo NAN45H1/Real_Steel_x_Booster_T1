@@ -211,6 +211,20 @@ class ClaudeTest(unittest.TestCase):
         self.assertEqual(self.robot.calls[0], ("estop",))
         self.assertEqual(self.robot.calls[-1], ("mode", "walking"))
 
+    def test_code(self):
+        import lindy_client
+        wrong = lindy_client.Lindy("http://127.0.0.1:%d" % self.server.server_port, "000000")
+        with self.assertRaisesRegex(lindy_client.AppError, "wrong code"):
+            wrong.get("/api/state")
+
+    def test_no_code(self):
+        from http.server import ThreadingHTTPServer
+        import lindy_client
+        server = ThreadingHTTPServer(("127.0.0.1", 0), lindy_app.make_handler(self.app, None))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.assertIsInstance(lindy_client.Lindy("http://127.0.0.1:%d" % server.server_port, "").get("/api/policies"), list)
+
     def test_never_for_claude(self):
         self.app.allow_claude(True)
         for path, body in (("/api/claude", {"allowed": True}), ("/api/wifi/connect", {"ssid": "x"})):
