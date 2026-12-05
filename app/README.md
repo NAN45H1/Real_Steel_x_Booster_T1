@@ -81,7 +81,7 @@ python app/lindy_ble.py join "MyWiFi"    # asks for the Wi-Fi password, prints L
 python app/lindy_ble.py hotspot on       # Lindy's own Wi-Fi: prints its password; Lindy is then 192.168.50.1
 ```
 
-With a robot password set in Booster's app, add `--login`. Like Booster's app, the Wi-Fi password crosses
+With a robot password set in Booster's app, the tool asks for it. Like Booster's app, the Wi-Fi password crosses
 Bluetooth unencrypted. Then start this app on Lindy and open `http://<Lindy's IP>:8080`.
 
 ## Claude drives Lindy

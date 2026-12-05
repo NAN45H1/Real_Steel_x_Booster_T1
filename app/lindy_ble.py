@@ -8,7 +8,7 @@ Run it on a laptop (Windows, Mac or Linux) with Bluetooth, next to Lindy:
     python app/lindy_ble.py join "MyWiFi"        # asks for the Wi-Fi password, prints Lindy's new IP
     python app/lindy_ble.py hotspot on           # Lindy's own Wi-Fi; prints its password (Lindy is 192.168.50.1)
 
-If `info` shows a robot password is set (in Booster's app), add --login to any command to type it first.
+If Lindy has a robot password set (in Booster's app), it is asked for when Lindy wants it, as in Booster's app.
 
 The protocol is Booster's own (read from their app, v1.8.3): one BLE characteristic; each request is a protobuf
 BluetoothRequest written without response, each reply one BluetoothResponse notification. No encryption: like
@@ -28,7 +28,9 @@ NAME = "Booster T1"
 
 LIST_WIFI, JOIN_WIFI, AUTH_USER, AUTH_SETTINGS, API_VERSION, SWITCH_HOTSPOT, SERIAL = (
     100000, 100001, 100003, 100004, 100005, 100006, 100007)
-OK = 0
+OK = 1                          # booster.proto.OperationStatus.OPERATION_SUCCESS
+NEEDS_LOGIN = {2001, 2002}      # AUTH_INVALID_TOKEN, AUTH_TOKEN_EXPIRED
+AUTH_OK = 1                     # booster.proto.rpc.AuthOperationStatus.AUTHOP_SUCCESS
 HOTSPOT_IP = "192.168.50.1"
 TIMEOUT = 20.0       # s; Booster's app waits 20 s, 30 s for joining Wi-Fi
 JOIN_TIMEOUT = 30.0
@@ -144,15 +146,17 @@ class Lindy:
     async def call(self, api_id, payload=b"", timeout=TIMEOUT):
         data, rid = request(api_id, payload, self.token)
         reply = response(await self.link.send(data, rid, timeout))
+        if reply["status"] in NEEDS_LOGIN and api_id != AUTH_USER and not self.token:
+            await self.login()
+            return await self.call(api_id, payload, timeout)
         if reply["status"] != OK:
-            raise BleError("Lindy refused request %d with status %d%s" % (
-                api_id, reply["status"], "" if self.token else " (if a robot password is set, use --login)"))
+            raise BleError("Lindy refused request %d with status %d" % (api_id, reply["status"]))
         return decode(reply["payload"]), reply
 
     async def login(self):
         f, _ = await self.call(AUTH_USER, encode([(1, self.ask_password("Lindy's robot password: "))]))
-        if not _text(f, 2):
-            raise BleError("Lindy gave no login token (status %d): wrong robot password?" % _one(f, 1, 0))
+        if _one(f, 1, 0) != AUTH_OK or not _text(f, 2):
+            raise BleError("wrong robot password (status %d)" % _one(f, 1, 0))
         self.token = _text(f, 2)
 
     async def info(self):
@@ -230,8 +234,6 @@ async def main_async(args):
         link = BleakLink(client)
         await link.start()
         lindy = Lindy(link)
-        if args.login:
-            await lindy.login()
         if args.command == "info":
             for k, v in (await lindy.info()).items():
                 print("%-12s %s" % (k, v))
@@ -253,7 +255,6 @@ async def main_async(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--login", action="store_true", help="type Lindy's robot password first (if one is set)")
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("info", help="serial number, API version, password on/off (changes nothing)")
     sub.add_parser("wifi", help="Wi-Fi networks Lindy can see (changes nothing)")

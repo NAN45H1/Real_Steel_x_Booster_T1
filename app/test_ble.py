@@ -25,14 +25,14 @@ class FakeLindy:
         assert f[2][0].decode() == rid and f[5] == [1]
         status, reply = ble.OK, b""
         if self.password and api != ble.AUTH_USER and token != "tok":
-            status = 7
+            status = 2001
         elif api == ble.SERIAL:
             reply = encode([(1, "T1-0042")])
         elif api == ble.AUTH_SETTINGS:
             reply = encode([(1, bool(self.password))])
         elif api == ble.AUTH_USER:
             ok = payload[1][0].decode() == self.password
-            reply = encode([(1, 0 if ok else 3), (2, "tok" if ok else "")])
+            reply = encode([(1, 1 if ok else 1002), (2, "tok" if ok else "")])
         elif api == ble.LIST_WIFI:
             reply = encode([(1, encode([(1, "id1"), (2, "nhy"), (3, -40 & (2**64 - 1)), (4, True)])),
                             (1, encode([(2, "cafe"), (3, -80 & (2**64 - 1)), (5, True)]))])
@@ -64,7 +64,7 @@ class ProtobufTest(unittest.TestCase):
         self.assertNotIn(3, decode(data))
 
     def test_old_robot_without_version_is_success(self):
-        reply = ble.response(encode([(1, ble.SERIAL), (2, "x"), (4, 5)]))
+        reply = ble.response(encode([(1, ble.SERIAL), (2, "x"), (4, 3001)]))
         self.assertEqual(reply["status"], ble.OK)
 
 
@@ -95,15 +95,10 @@ class LindyTest(unittest.TestCase):
         self.assertFalse(fake.hotspot)
 
     def test_password_needs_login(self):
-        fake = FakeLindy(password="robopw")
-        with self.assertRaisesRegex(ble.BleError, "--login"):
-            run(ble.Lindy(fake).info())
-
-        async def logged_in():
-            lindy = ble.Lindy(fake, ask_password=lambda _: "robopw")
-            await lindy.login()
-            return await lindy.info()
-        self.assertEqual(run(logged_in())["serial"], "T1-0042")
+        asked = []
+        lindy = ble.Lindy(FakeLindy(password="robopw"), ask_password=lambda p: asked.append(p) or "robopw")
+        self.assertEqual(run(lindy.info())["serial"], "T1-0042")
+        self.assertEqual(len(asked), 1)  # asked once, then the token is reused
 
     def test_wrong_robot_password(self):
         lindy = ble.Lindy(FakeLindy(password="robopw"), ask_password=lambda _: "nope")
