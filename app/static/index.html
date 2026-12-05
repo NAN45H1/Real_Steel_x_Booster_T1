@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#20272e">
+<title>Lindy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --steel: #20272e;      /* page */
+  --plate: #2b343d;      /* panels */
+  --rivet: #3a4652;      /* borders, idle controls */
+  --text: #e7ecef;
+  --muted: #94a3af;
+  --amber: #f0a535;      /* what Lindy is doing now */
+  --red: #e5484d;        /* stop */
+  --green: #5cc48a;      /* passed checks */
+  --cond: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
+  --body: "Barlow", system-ui, sans-serif;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--steel); color: var(--text); font: 16px/1.45 var(--body); }
+body { padding: 0 16px 48px; max-width: 720px; margin: 0 auto; overscroll-behavior: none; }
+h2 { font: 600 1.25rem/1.2 var(--cond); letter-spacing: .02em; margin: 28px 0 10px; color: var(--muted); }
+button { font: 600 1.05rem/1 var(--cond); letter-spacing: .03em; color: var(--text); background: var(--plate);
+  border: 2px solid var(--rivet); border-radius: 6px; padding: 14px 10px; cursor: pointer; touch-action: manipulation; }
+button:active { transform: translateY(1px); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+button:disabled { opacity: .4; cursor: not-allowed; }
+select, input[type=number] { font: 500 1rem var(--body); background: var(--plate); color: var(--text);
+  border: 2px solid var(--rivet); border-radius: 6px; padding: 10px; min-width: 0; }
+
+/* top bar: who, what mode, how much battery, and the stop */
+header { position: sticky; top: 0; z-index: 5; background: var(--steel); display: grid;
+  grid-template-columns: 1fr auto; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 2px solid var(--rivet); }
+.who { min-width: 0; }
+.who .name { font: 700 1.9rem/1 var(--cond); letter-spacing: .01em; }
+.who .name small { font: 500 .95rem var(--cond); color: var(--muted); margin-left: 6px; }
+.readout { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: .9rem; color: var(--muted); }
+.readout b { color: var(--text); font-weight: 500; }
+.readout .warn b { color: var(--red); }
+#estop { background: var(--red); border-color: #ff8f93; color: #fff; font-size: 1.5rem; padding: 0 18px;
+  height: 76px; min-width: 112px; border-radius: 50%/38px; box-shadow: 0 0 0 4px #5a1d20; }
+
+#note { margin: 10px 0 0; padding: 10px 12px; border-left: 4px solid var(--amber); background: var(--plate); display: none; }
+#note.error { border-color: var(--red); }
+
+#view { margin-top: 14px; position: relative; }
+#view img { width: 100%; aspect-ratio: 4/3; object-fit: contain; display: block; background: #161b20; border-radius: 6px; }
+#nocam { position: absolute; inset: 0; display: none; place-content: center; text-align: center; color: var(--muted); padding: 16px; }
+.speeds { display: grid; grid-template-columns: auto 1fr 4.5em; gap: 8px 12px; align-items: center; margin-top: 14px; }
+.speeds input[type=range] { width: 100%; accent-color: var(--amber); }
+.speeds output { text-align: right; font-variant-numeric: tabular-nums; }
+details { margin-top: 28px; }
+summary { font: 600 1.25rem/1.2 var(--cond); color: var(--muted); cursor: pointer; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; margin-top: 8px; }
+th, td { text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--rivet); }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 500; color: var(--muted); }
+td.hot { color: var(--red); }
+
+.modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.modes button.on { background: var(--amber); border-color: var(--amber); color: #20160a; }
+
+/* drive: two thumb pads like a game controller */
+.pads { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.pad { position: relative; aspect-ratio: 1; border-radius: 50%; border: 2px solid var(--rivet);
+  background: radial-gradient(circle, var(--plate) 0 58%, transparent 59%), repeating-conic-gradient(var(--rivet) 0 2deg, transparent 2deg 45deg);
+  touch-action: none; user-select: none; }
+.pad .knob { position: absolute; left: 50%; top: 50%; width: 34%; height: 34%; margin: -17% 0 0 -17%;
+  border-radius: 50%; background: var(--rivet); border: 2px solid var(--muted); pointer-events: none; }
+.pad.active .knob { background: var(--amber); border-color: var(--amber); }
+.pad .label { position: absolute; bottom: -24px; width: 100%; text-align: center; font: 500 .9rem var(--cond); color: var(--muted); }
+#speed { margin-top: 34px; font-size: .9rem; color: var(--muted); }
+
+.head { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; }
+.head input[type=range] { width: 100%; accent-color: var(--amber); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+.row { display: flex; gap: 6px; align-items: center; }
+.row > * { flex: 1; }
+
+.ok { color: var(--green); } .bad { color: var(--red); }
+#safety { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 12px; font-size: .95rem; }
+#claude-row { display: flex; gap: 10px; align-items: center; margin-top: 14px; padding: 10px 12px; border: 2px solid var(--rivet); border-radius: 6px; }
+#claude-row:has(input:checked) { border-color: var(--amber); }
+#claude-row input, #safety input { width: 24px; height: 24px; flex: none; accent-color: var(--amber); }
+#console { white-space: pre-wrap; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; background: #161b20;
+  border-radius: 6px; padding: 10px; max-height: 300px; overflow: auto; margin: 8px 0; }
+#runbox { display: none; }
+
+main { display: block; }
+@media (min-width: 1000px) {
+  body { max-width: 1240px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+  .pads { max-width: 440px; }
+}
+.keys { display: none; }
+@media (hover: hover) and (pointer: fine) { .keys { display: inline; } }
+.tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+.tabs button { flex: 1; padding: 10px; }
+.tabs button.on { border-color: var(--amber); color: var(--amber); }
+.skill { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center;
+  padding: 10px 0; border-bottom: 1px solid var(--rivet); }
+.skill .title { font: 600 1.15rem var(--cond); }
+.skill .sub { font-size: .85rem; color: var(--muted); grid-column: 1; }
+.skill .acts { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 6px; }
+.skill .acts button { padding: 10px 12px; }
+.hint { font-size: .9rem; color: var(--muted); }
+a.button { display: block; text-align: center; text-decoration: none; font: 600 1.05rem/1 var(--cond); color: var(--text);
+  background: var(--plate); border: 2px solid var(--rivet); border-radius: 6px; padding: 14px 10px; }
+.net { display: flex; justify-content: space-between; width: 100%; margin-top: 6px; text-align: left; }
+.net.on { border-color: var(--amber); }
+#ours-opts { margin-bottom: 4px; }
+#gate { position: fixed; inset: 0; background: var(--steel); z-index: 9; display: none; place-content: center; padding: 16px; text-align: center; }
+#gate input { font: 700 2rem var(--cond); letter-spacing: .3em; width: 9ch; text-align: center; margin: 14px auto; display: block; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<div id="gate">
+  <div class="who"><div class="name">Lindy</div></div>
+  <p>Enter the code shown where the app was started.</p>
+  <input id="code" inputmode="numeric" maxlength="6" autocomplete="off">
+  <button id="codego">Connect</button>
+</div>
+
+<header>
+  <div class="who">
+    <div class="name">Lindy<small id="kind"></small></div>
+    <div class="readout">
+      <span>Mode <b id="r-mode">–</b></span>
+      <span>Battery <b id="r-bat">–</b></span>
+      <span id="r-tilt-w">Tilt <b id="r-tilt">–</b></span>
+      <span id="r-temp-w">Hottest joint <b id="r-temp">–</b></span>
+    </div>
+  </div>
+  <button id="estop" aria-label="Emergency stop: Damping mode">STOP</button>
+</header>
+<div id="note" role="status"></div>
+
+<main>
+<div class="col">
+<div id="view"><img id="frame" alt="Lindy"><div id="nocam">No camera picture from Lindy yet.</div></div>
+
+<label id="claude-row" class="robotonly"><input type="checkbox" id="claude">
+  <span>Let Claude drive (modes, walking, head, skills). STOP always works.</span></label>
+
+<h2>Mode</h2>
+<div class="modes" id="modes"></div>
+
+<h2>Walk</h2>
+<div class="pads">
+  <div class="pad" id="pad-move"><div class="knob"></div><div class="label">Forward, back, sideways</div></div>
+  <div class="pad" id="pad-turn"><div class="knob"></div><div class="label">Turn</div></div>
+</div>
+<div id="speed">Walking mode only. Let go and Lindy stops.<span class="keys"> Keyboard: W A S D to walk, Q E to turn, Esc is STOP.</span></div>
+<div class="speeds">
+  <label for="s-vx">Top speed, forward / back</label><input type="range" id="s-vx" min="0.1" step="0.05"><output id="o-vx"></output>
+  <label for="s-vy">Top speed, sideways</label><input type="range" id="s-vy" min="0.1" step="0.05"><output id="o-vy"></output>
+  <label for="s-vyaw">Top turning speed</label><input type="range" id="s-vyaw" min="0.1" step="0.05"><output id="o-vyaw"></output>
+</div>
+
+<h2>Head</h2>
+<div class="head">
+  <label for="h-yaw">Left / right</label><input type="range" id="h-yaw" step="0.01">
+  <label for="h-pitch">Up / down</label><input type="range" id="h-pitch" step="0.01">
+</div>
+<div class="row" style="margin-top:8px"><button id="h-center">Look ahead</button><button data-a="reset" class="simonly">Reset sim</button></div>
+</div>
+
+<div class="col">
+<h2>Skills</h2>
+<div class="tabs robotonly" role="tablist">
+  <button role="tab" data-f="all" class="on">All</button>
+  <button role="tab" data-f="booster">Booster's</button>
+  <button role="tab" data-f="ours">Our trained</button>
+</div>
+<div id="ours-opts">
+  <label id="safety"><input type="checkbox" id="safe">
+    <span>Lindy is in the gantry, feet on the ground, standing. Remote in hand, nobody within reach.</span></label>
+  <div class="row">
+    <label for="secs" style="flex:2">Our skills stop after (seconds, empty = whole)</label>
+    <input type="number" id="secs" min="1" step="1" value="5">
+  </div>
+</div>
+<div id="skills"></div>
+<p class="hint">New skills of our own: record a suit take, retarget and train it (training/README.md). Each trained policy shows up here.</p>
+
+<div id="runbox">
+  <h2 id="run-title">Running</h2>
+  <div id="console"></div>
+  <div class="row">
+    <button id="run-enter">Send Enter</button>
+    <button id="run-stop">Stop program</button>
+  </div>
+</div>
+
+<details id="status">
+  <summary>Status</summary>
+  <div class="readout" id="power"></div>
+  <table>
+    <thead><tr><th>Joint</th><th>Angle</th><th>Torque</th><th>Temp</th></tr></thead>
+    <tbody id="joints"></tbody>
+  </table>
+</details>
+
+<details id="wifi" class="robotonly">
+  <summary>Wi-Fi</summary>
+  <p class="hint">Reach the app over Lindy's cable or hotspot to change its Wi-Fi. After connecting, open the app at Lindy's new address.</p>
+  <div class="row"><button id="wifi-scan">Find networks</button></div>
+  <div id="wifi-list"></div>
+  <div class="row" id="wifi-form" style="display:none">
+    <input type="password" id="wifi-pass" placeholder="Password" autocomplete="off" aria-label="Wi-Fi password">
+    <button id="wifi-go">Connect</button>
+  </div>
+</details>
+
+<details id="logs">
+  <summary>Logs</summary>
+  <p class="hint">Everything our programs printed, one file per run.</p>
+  <div class="row"><a id="logs-link" class="button" download="lindy_logs.zip">Download logs</a></div>
+</details>
+</div>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+let code = localStorage.getItem("lindyCode") || "";
+let state = null;
+
+function note(text, error) {
+  const n = $("#note");
+  n.textContent = text || "";
+  n.className = error ? "error" : "";
+  n.style.display = text ? "block" : "none";
+}
+
+async function api(path, body) {
+  const opts = { headers: { "X-Lindy-Code": code } };
+  if (body !== undefined) { opts.method = "POST"; opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, opts);
+  if (r.status === 401) { showGate(); throw new Error("code"); }
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+async function cmd(path, body, done) {
+  try { await api(path, body); if (done) note(done); poll(); }
+  catch (e) { if (e.message !== "code") note(e.message, true); }
+}
+
+function showGate() { $("#gate").style.display = "grid"; $("#code").focus(); }
+$("#codego").onclick = () => { code = $("#code").value.trim(); localStorage.setItem("lindyCode", code); $("#gate").style.display = "none"; start(); };
+
+$("#estop").onclick = () => cmd("/api/estop", {}, "STOP: Damping mode. Lindy is limp.");
+
+function fmt(v, unit, digits) { return v === null || v === undefined ? "–" : v.toFixed(digits) + unit; }
+
+function render(s) {
+  const r = s.robot, sim = s.sim;
+  $("#kind").textContent = sim ? "simulator" : (r.name || "robot");
+  $("#r-mode").textContent = (r.mode || "unknown") + (r.playing ? " · " + r.playing.name : "");
+  $("#r-bat").textContent = r.battery === null ? (sim ? "n/a" : "–") : Math.round(r.battery) + "%";
+  const tilt = r.roll === null ? null : Math.max(Math.abs(r.roll), Math.abs(r.pitch)) * 180 / Math.PI;
+  $("#r-tilt").textContent = fmt(tilt, "°", 0);
+  $("#r-tilt-w").className = tilt !== null && tilt > 34 ? "warn" : "";
+  $("#r-temp").textContent = fmt(r.max_temp, " °C", 0);
+  $("#r-temp-w").style.display = sim ? "none" : "";
+  if (!sim && r.state_age !== null && r.state_age > 1) note("No data from Lindy for " + r.state_age.toFixed(0) + " s.", true);
+  else if (r.error) note(r.error, true);
+  else if (r.message && r.message !== render.lastMsg) { render.lastMsg = r.message; note(r.message); }
+
+  const modes = $("#modes");
+  if (!modes.children.length) {
+    for (const m of s.modes) {
+      const b = document.createElement("button");
+      b.textContent = m[0].toUpperCase() + m.slice(1); b.dataset.m = m;
+      b.onclick = () => cmd("/api/mode", { mode: m });
+      modes.appendChild(b);
+    }
+    setupHead(s.limits); setupSpeeds(s.limits, s.top_speed);
+  }
+  for (const b of modes.children) b.classList.toggle("on", b.dataset.m === r.mode);
+
+  topSpeed = s.top_speed;
+  if (document.activeElement !== $("#claude")) $("#claude").checked = s.claude_allowed;
+  renderStatus(r);
+  for (const e of document.querySelectorAll(".simonly")) e.style.display = sim ? "" : "none";
+  for (const e of document.querySelectorAll(".robotonly")) e.style.display = sim ? "none" : "";
+  $("#safety").style.display = sim ? "none" : "flex";
+  if (!render.skills) { render.skills = true; loadSkills(s); }
+
+  const run = s.run, box = $("#runbox");
+  box.style.display = run ? "block" : "none";
+  if (run) {
+    $("#run-title").textContent = (run.running ? "Running: " : "Finished: ") + run.kind;
+    const c = $("#console"), atEnd = c.scrollTop + c.clientHeight >= c.scrollHeight - 8;
+    if (c.textContent !== run.output) { c.textContent = run.output; if (atEnd) c.scrollTop = c.scrollHeight; }
+    $("#run-enter").disabled = $("#run-stop").disabled = !run.running;
+  }
+}
+
+async function poll() {
+  try { state = await api("/api/state"); render(state); } catch (e) { if (e.message !== "code") note("Can't reach the app: " + e.message, true); }
+}
+
+/* skills: Booster's built-in moves and our trained policies, in one list */
+const BOOSTER_SKILLS = [
+  { name: "Wave", start: "wave_start", stop: "wave_stop" },
+  { name: "Handshake", start: "handshake_start", stop: "handshake_stop" },
+  { name: "Get up", start: "get_up" },
+  { name: "Lie down", start: "lie_down" },
+];
+let skillFilter = "all";
+async function loadSkills(s) {
+  const policies = await api("/api/policies"), box = $("#skills");
+  const items = [];
+  if (!s.sim) {
+    for (const b of BOOSTER_SKILLS) items.push({ group: "booster", name: b.name, sub: "Booster, built in",
+      acts: [[b.stop ? "Start" : "Play", () => action(b.start, b.name)]].concat(b.stop ? [["Stop", () => action(b.stop, b.name)]] : []) });
+    for (const d of s.dances) if (d !== "stop") {
+      const name = d.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+      items.push({ group: "booster", name, sub: "Booster, upper-body dance",
+        acts: [["Play", () => action("dance_" + d, name)], ["Stop", () => action("dance_stop", "Dance stop")]] });
+    }
+  }
+  items.push({ group: "ours", name: "T1 dance", sub: "Booster's trained whole-body policy",
+    acts: [["Play", () => startRun("motion", null)]] });
+  const chk = (v, what) => v === null ? what + " not run" : what + (v ? " passed" : " failed");
+  for (const p of policies) {
+    const acts = [["Play", () => startRun("motion", p.folder)]];
+    if (p.live_check !== null) acts.push(["Follow me", () => startRun("live", p.folder)]);
+    items.push({ group: "ours", name: p.name, sub: chk(p.motion_check, "motion check") + ", " + chk(p.live_check, "live check"), acts });
+  }
+  items.push({ group: "ours", name: "Arm follow", sub: "The suit drives Lindy's arms", acts: [["Start", () => startRun("arms", null)]] });
+  box.innerHTML = "";
+  for (const it of items) {
+    const row = document.createElement("div"); row.className = "skill"; row.dataset.group = it.group;
+    const t = document.createElement("div"); t.className = "title"; t.textContent = it.name;
+    const sub = document.createElement("div"); sub.className = "sub"; sub.textContent = it.sub;
+    const acts = document.createElement("div"); acts.className = "acts";
+    for (const [label, fn] of it.acts) { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; acts.appendChild(b); }
+    row.append(t, acts, sub);
+    box.appendChild(row);
+  }
+  filterSkills();
+}
+function filterSkills() {
+  for (const r of document.querySelectorAll(".skill")) r.style.display = skillFilter === "all" || r.dataset.group === skillFilter ? "" : "none";
+  for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.f === skillFilter);
+  $("#ours-opts").style.display = skillFilter === "booster" ? "none" : "";
+}
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => { skillFilter = b.dataset.f; filterSkills(); };
+function action(name, label) { cmd("/api/action", { action: name }, label + ": sent."); }
+
+function startRun(kind, policy) {
+  const v = $("#secs").value.trim();
+  const seconds = v === "" ? null : Number(v);
+  cmd("/api/run/start", { kind, policy, seconds, confirmed: $("#safe").checked }, kind === "motion" && state && state.sim ? "Playing in the simulator." : "Started.");
+}
+$("#run-enter").onclick = () => cmd("/api/run/send", { text: "" });
+$("#run-stop").onclick = () => cmd("/api/run/stop", {}, "Stopping (Ctrl-C).");
+for (const b of document.querySelectorAll("[data-a]")) b.onclick = () => action(b.dataset.a, b.textContent);
+
+$("#claude").onchange = e => cmd("/api/claude", { allowed: e.target.checked }, e.target.checked ? "Claude may drive Lindy now." : "Claude may no longer drive Lindy.");
+
+/* Wi-Fi */
+let wifiPick = null;
+$("#wifi-scan").onclick = async () => {
+  note("Looking for networks...");
+  try {
+    const nets = await api("/api/wifi"), box = $("#wifi-list");
+    box.innerHTML = ""; note(nets.length ? "" : "Lindy sees no Wi-Fi networks.");
+    for (const n of nets) {
+      const b = document.createElement("button"); b.className = "net" + (n.connected ? " on" : "");
+      const name = document.createElement("span"); name.textContent = n.ssid + (n.connected ? " (connected)" : "");
+      const sig = document.createElement("span"); sig.textContent = n.signal + "%" + (n.secured ? "" : ", open");
+      b.append(name, sig);
+      b.onclick = () => { wifiPick = n; $("#wifi-form").style.display = "flex"; $("#wifi-pass").style.display = n.secured ? "" : "none"; $("#wifi-go").textContent = "Connect to " + n.ssid; };
+      box.appendChild(b);
+    }
+  } catch (e) { if (e.message !== "code") note(e.message, true); }
+};
+$("#wifi-go").onclick = () => cmd("/api/wifi/connect", { ssid: wifiPick.ssid, password: $("#wifi-pass").value }, "Connected Lindy to " + wifiPick.ssid + ". Open the app at Lindy's new address.");
+
+/* logs */
+$("#logs-link").onclick = () => { $("#logs-link").href = "/api/logs.zip?code=" + encodeURIComponent(code); };
+
+/* keyboard driving on a PC: hold W A S D / Q E, Esc is STOP */
+const KEYS = { w: ["vx", 1], s: ["vx", -1], a: ["vy", 1], d: ["vy", -1], q: ["vyaw", 1], e: ["vyaw", -1] };
+const down = new Set();
+function keyDrive() {
+  drive.vx = drive.vy = drive.vyaw = 0;
+  for (const k of down) { const [axis, sign] = KEYS[k]; drive[axis] += sign * topSpeed[axis]; }
+  if (down.size) held.add("keys"); else held.delete("keys");
+  sendDrive();
+}
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { $("#estop").click(); return; }
+  if (e.target.matches("input, select, textarea")) return;
+  const k = e.key.toLowerCase();
+  if (KEYS[k] && !e.repeat && topSpeed) { down.add(k); keyDrive(); }
+});
+document.addEventListener("keyup", e => { const k = e.key.toLowerCase(); if (down.delete(k)) keyDrive(); });
+window.addEventListener("blur", () => { if (down.size) { down.clear(); keyDrive(); } });
+
+/* head */
+let headTimer = null;
+function setupHead(l) {
+  const y = $("#h-yaw"), p = $("#h-pitch");
+  y.min = l.head_yaw[0]; y.max = l.head_yaw[1]; y.value = 0;
+  p.min = l.head_pitch[0]; p.max = l.head_pitch[1]; p.value = 0;
+  const send = () => { clearTimeout(headTimer); headTimer = setTimeout(() => cmd("/api/head", { pitch: Number(p.value), yaw: -Number(y.value) }), 120); };
+  y.oninput = p.oninput = send;
+  $("#h-center").onclick = () => { y.value = 0; p.value = 0; send(); };
+}
+
+/* top speeds */
+let topSpeed = null;
+function setupSpeeds(caps, start) {
+  for (const k of ["vx", "vy", "vyaw"]) {
+    const el = $("#s-" + k), out = $("#o-" + k), unit = k === "vyaw" ? " rad/s" : " m/s";
+    el.max = caps[k]; el.value = start[k]; out.textContent = start[k].toFixed(2) + unit;
+    el.oninput = () => out.textContent = Number(el.value).toFixed(2) + unit;
+    el.onchange = () => cmd("/api/speed", { vx: Number($("#s-vx").value), vy: Number($("#s-vy").value), vyaw: Number($("#s-vyaw").value) });
+  }
+}
+
+/* status table */
+function renderStatus(r) {
+  if (!$("#status").open) return;
+  const deg = v => v === null ? "–" : (v * 180 / Math.PI).toFixed(0) + "°";
+  $("#power").innerHTML = "";
+  for (const [label, v] of [["Voltage", fmt(r.voltage, " V", 1)], ["Current", fmt(r.current, " A", 1)],
+                            ["Roll", deg(r.roll)], ["Pitch", deg(r.pitch)]]) {
+    const span = document.createElement("span"); span.textContent = label + " ";
+    const b = document.createElement("b"); b.textContent = v; span.appendChild(b); $("#power").appendChild(span);
+  }
+  const body = $("#joints"); body.innerHTML = "";
+  for (const j of r.joints || []) {
+    const tr = document.createElement("tr");
+    for (const [text, cls] of [[j.name], [deg(j.q)], [fmt(j.torque, " Nm", 1)], [fmt(j.temp, " °C", 0), j.temp !== null && j.temp >= 70 ? "hot" : ""]]) {
+      const td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; tr.appendChild(td);
+    }
+    body.appendChild(tr);
+  }
+}
+
+/* walking pads: send 10 times a second while a thumb is down, zero on release */
+const drive = { vx: 0, vy: 0, vyaw: 0 }, held = new Set();
+function pad(el, onMove) {
+  const knob = el.querySelector(".knob");
+  let id = null;
+  const set = e => {
+    const r = el.getBoundingClientRect(), R = r.width / 2;
+    let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R;
+    const n = Math.hypot(x, y); if (n > 1) { x /= n; y /= n; }
+    knob.style.transform = `translate(${x * R * 0.66}px, ${y * R * 0.66}px)`;
+    onMove(x, y);
+  };
+  el.onpointerdown = e => { id = e.pointerId; el.setPointerCapture(id); el.classList.add("active"); held.add(el); set(e); sendDrive(); };
+  el.onpointermove = e => { if (e.pointerId === id) set(e); };
+  el.onpointerup = el.onpointercancel = e => {
+    if (e.pointerId !== id) return;
+    id = null; el.classList.remove("active"); held.delete(el); knob.style.transform = ""; onMove(0, 0); sendDrive();
+  };
+}
+pad($("#pad-move"), (x, y) => { drive.vx = -y * topSpeed.vx; drive.vy = -x * topSpeed.vy; });
+pad($("#pad-turn"), (x, y) => { drive.vyaw = -x * topSpeed.vyaw; });
+async function sendDrive() {
+  try { await api("/api/move", drive); } catch (e) { if (e.message !== "code" && held.size) note(e.message, true); }
+}
+setInterval(() => { if (held.size) sendDrive(); }, 100);
+
+/* sim picture */
+function frameLoop() {
+  const img = $("#frame"), next = new Image();
+  next.onload = () => { img.src = next.src; $("#nocam").style.display = "none"; setTimeout(frameLoop, 60); };
+  next.onerror = () => { $("#nocam").style.display = "grid"; setTimeout(frameLoop, 1000); };
+  next.src = "/api/frame.jpg?code=" + encodeURIComponent(code) + "&t=" + Date.now();
+}
+
+async function start() {
+  await poll();
+  if (!state) return;
+  setInterval(poll, 500);
+  frameLoop();
+}
+if (!code) showGate(); else start();
+document.addEventListener("visibilitychange", () => { if (document.hidden && held.size) { held.clear(); drive.vx = drive.vy = drive.vyaw = 0; sendDrive(); } });
+</script>
+</body>
+</html>

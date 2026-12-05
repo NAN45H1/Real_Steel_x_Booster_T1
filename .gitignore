@@ -8,3 +8,5 @@ log/
 external/
 training/logs/
 training/motions/
+app/logs/
+app/recordings/

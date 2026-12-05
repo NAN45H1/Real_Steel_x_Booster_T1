@@ -10,6 +10,7 @@
 | `rokoko_teleop` | Follows a Rokoko Smartglove (Rokoko Studio's live stream) and publishes `cmd_angle`. See [section 7](#7-rokoko-smartglove-teleoperation). |
 | `t1_arm_follow` | Lindy's (the T1's) arms follow a Rokoko Smartsuit live, while Booster's controller keeps balance. No ROS needed. See [section 8](#8-lindys-arms-follow-the-rokoko-suit). |
 | `lindy_viewer` | A virtual Lindy (Booster's T1 model in MuJoCo) whose arms follow your suit, so you can check the mapping on any PC before using the robot. |
+| [`app/`](app/README.md) | Our phone app for Lindy, instead of Booster's: modes, walking joystick, head, gestures, status, STOP, and our trained motions and live follow. `--sim` drives a MuJoCo Lindy. |
 | [`training/`](training/README.md) | Whole-body policies: train Lindy to copy a motion on an NVIDIA RTX PC (Booster's booster_train on Isaac Lab), then check the policy in MuJoCo on the laptop. See [section 10](#10-whole-body-policy-training). |
 
 The protocol code (`rh56.py`) follows the RH56 manual V1.0.9 and is tested against the manual's worked examples byte for byte (`test/test_rh56.py`).
