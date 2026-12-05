@@ -91,7 +91,7 @@ def follow(policy, frames, watch=False):
             "passed": fell_at is None and err <= MAX_JOINT_ERROR}
 
 
-def follow_safe(policy, frames, torque_fraction, fault=None, watch=False):
+def follow_safe(policy, frames, torque_fraction, fault=None, watch=False, **filter_kw):
     """follow() with live_safety's filter and stops, as lindy_live.py runs, and one fault injected on purpose:
     ("cutout", t): no suit frames from t s on; ("glitch", t): one suit frame with every arm joint 1 rad off;
     ("shove", t, newtons): a 0.2 s sideways shove on the trunk. Returns numbers incl. why and when it stopped."""
@@ -105,7 +105,9 @@ def follow_safe(policy, frames, torque_fraction, fault=None, watch=False):
     env.reset_standing()
     target = live_suit.LiveTarget(env.sim2mj, mj_env.POLICY_DT)
     lo, hi = lindy_deploy.limit_bounds()
-    safe = live_safety.SafetyFilter(lo, hi, env.kp, env.effort, mj_env.POLICY_DT, torque_fraction=torque_fraction)
+    lo, hi = filter_kw.pop("limits", (lo, hi))
+    safe = live_safety.SafetyFilter(lo, hi, env.kp, env.effort, mj_env.POLICY_DT, kd=env.kd,
+                                    torque_fraction=torque_fraction, **filter_kw)
     safe.start(env.data.qpos[7:])
     trunk_id = env.model.body("Trunk").id if mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, "Trunk") >= 0 else 1
     arms = [i for i, n in enumerate(env.model.joint(j).name for j in range(1, env.model.njnt))
@@ -143,8 +145,9 @@ def follow_safe(policy, frames, torque_fraction, fault=None, watch=False):
             if stop is None:
                 action = policy(env.observe(joints, speed, trunk))
                 raw = env.default_sim + np.asarray(action, float) * env.action_scale_sim
-                sent = safe(raw[env.mj2sim], d.qpos[7:])
-                max_torque = max(max_torque, float(np.max(np.abs(env.kp * (sent - d.qpos[7:])) / env.effort)))
+                sent = safe(raw[env.mj2sim], d.qpos[7:], d.qvel[6:])
+                max_torque = max(max_torque, float(np.max(np.abs(env.kp * (sent - d.qpos[7:]) - env.kd * d.qvel[6:])
+                                                          / env.effort)))
                 if prev_sent is not None:
                     max_speed = max(max_speed, float(np.max(np.abs(sent - prev_sent))) / mj_env.POLICY_DT)
                 prev_sent = sent
@@ -245,6 +248,68 @@ def take_frames(path):
         yield live({b: v[i] for b, v in pos.items()})
 
 
+def _quat_mul(a, b):
+    import numpy as np
+    w1, x1, y1, z1 = a
+    w2, x2, y2, z2 = b
+    return np.array([w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2, w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+                     w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2])
+
+
+def _yaw(q):
+    w, x, y, z = q
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+
+def stitched_frames(takes, blend=1.0, fps=50):
+    """Several takes as one continuous stream, the way one person moves from one thing to the next: each take
+    is turned and moved to carry on where the last one ended (heading and floor position), then blended in over
+    `blend` s. Every take keeps its own calibration (they are different people)."""
+    import numpy as np
+    out, last = [], None
+    for take in takes:
+        frames = [np.array(f, float) for f in take_frames(take)]
+        if last is not None:
+            dyaw = _yaw(last[3:7]) - _yaw(frames[0][3:7])
+            c, s_ = math.cos(dyaw), math.sin(dyaw)
+            rot = np.array([math.cos(dyaw / 2), 0.0, 0.0, math.sin(dyaw / 2)])
+            o = frames[0][:2].copy()
+            for f in frames:
+                x, y = f[0] - o[0], f[1] - o[1]
+                f[0], f[1] = last[0] + c * x - s_ * y, last[1] + s_ * x + c * y
+                f[3:7] = _quat_mul(rot, f[3:7])
+            n = int(blend * fps)
+            for k in range(1, n + 1):
+                a = k / (n + 1)
+                f = (1 - a) * last + a * frames[0]
+                if np.dot(last[3:7], frames[0][3:7]) < 0:
+                    f[3:7] = (1 - a) * last[3:7] - a * frames[0][3:7]
+                f[3:7] /= np.linalg.norm(f[3:7])
+                out.append(f)
+        out.extend(frames)
+        last = frames[-1]
+    return out
+
+
+def live_check(policy, takes, torque_fraction=None):
+    """The live-teleop exam: every take on its own, then all of them chained into one stream, all through
+    live_safety's filter (torque capped) and stops, as lindy_live.py runs. Returns (passed, total, lines)."""
+    import live_safety
+    tf = live_safety.TORQUE_FRACTION if torque_fraction is None else torque_fraction
+    runs = [(Path(t).stem, lambda t=t: take_frames(t)) for t in takes]
+    runs.append(("all %d chained" % len(takes), lambda: stitched_frames(takes)))
+    passed, lines = 0, []
+    for name, frames in runs:
+        frames = list(frames())
+        r = follow_safe(policy, frames, tf)
+        ok = r["stop"] is None and r["fell_at"] is None
+        passed += ok
+        lines.append("%-26s %s %5.1f of %5.1f s%s, %.3f rad off" % (
+            name, "PASS" if ok else "FAIL", r["seconds"], len(frames) / 50.0,
+            "" if ok else " (%s)" % (r["stop"] or "fell"), r["mean_joint_error"]))
+    return passed, len(runs), lines
+
+
 def main(argv=None):
     raw = list(sys.argv[1:] if argv is None else argv)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -260,8 +325,12 @@ def main(argv=None):
     sf = sub.add_parser("safety", help="live_safety.py's filter and stops, with faults injected, on a take")
     sf.add_argument("policy")
     sf.add_argument("take")
-    sf.add_argument("--torque", type=float, default=0.7, help="torque fraction (as live_safety.TORQUE_FRACTION)")
+    sf.add_argument("--torque", type=float, default=1.0, help="torque fraction (1.0 = no cap, as live_safety.TORQUE_FRACTION)")
     sf.add_argument("--watch", action="store_true")
+    lv = sub.add_parser("live", help="the live-teleop exam: suit takes alone and chained, with live_safety")
+    lv.add_argument("policy")
+    lv.add_argument("takes", nargs="+")
+    lv.add_argument("--torque", type=float, default=None)
     args = ap.parse_args(raw)
 
     if Path(sys.prefix).resolve() != SIM_VENV.resolve():
@@ -271,6 +340,11 @@ def main(argv=None):
             return 1
         return subprocess.call([str(py), str(Path(__file__).resolve()), *raw])
     sys.path[:0] = [str(DEPLOY), str(TRAINING)]
+    if args.cmd == "live":
+        passed, total, lines = live_check(load_policy(args.policy), args.takes, args.torque)
+        print("\n".join(lines))
+        print("Live exam: %d of %d PASS" % (passed, total))
+        return 0 if passed == total else 1
     if args.cmd == "safety":
         return 0 if safety_check(load_policy(args.policy), args.take, args.torque, args.watch) else 1
     source = args.take if args.cmd == "take" else args.motion

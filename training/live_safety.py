@@ -3,8 +3,9 @@
 Every 50 Hz step, the policy's joint targets go through SafetyFilter before they reach the motors:
   1. ramp-in: for the first RAMP_SECONDS the targets blend from where Lindy stands to the policy's targets;
   2. speed: no target moves more than MAX_SPEED rad/s (a suit glitch or a policy spike can't snap a joint);
-  3. torque: no target is further from the joint than torque_fraction * effort limit / stiffness, so the PD
-     torque the motor is asked for at that moment stays under that fraction of its limit (0.7 for first runs);
+  3. torque: the target is kept where the motor's PD torque, kp * (target - q) - kd * dq, stays under
+     torque_fraction of its effort limit at that moment (0.7 for first runs; at 1.0 this is only the motor's
+     own limit, so it changes nothing);
   4. joint limits: LIMIT_MARGIN inside each limit (lindy_deploy.py's bounds).
 problem() says when to stop following altogether: the trunk tilted more than OFF_TARGET_LIMIT away from where
 the suit wants it (Lindy is falling), the trunk tilted over TILT_LIMIT at all (for first runs: also stops when
@@ -18,10 +19,14 @@ import math
 
 import numpy as np
 
-RAMP_SECONDS = 2.0
-MAX_SPEED = 12.0         # rad/s per joint target: above the training library's 99.9th percentile (10), so it only catches glitches
-TORQUE_FRACTION = 0.7    # of each motor's effort limit, for the first real runs (1.0 = what the policy trained with;
-                         # at 0.5 a 40 N shove already tipped it in MuJoCo, at 0.7 it rides that out)
+# Training (mj_env / mjw_env act) applies the same joint limits and MAX_SPEED to every target, so the policy has
+# learned with them. Anything else here the policy never saw: in MuJoCo a 2 s ramp-in, a 12 rad/s limit or a
+# torque cap made of target clamps each made it fall on suit takes it follows fine without them. So those are
+# off by default (ramp 0, torque_fraction 1.0) and only for experiments.
+RAMP_SECONDS = 0.0
+MAX_SPEED = 40.0         # rad/s per joint target (0.8 rad per 50 Hz step): catches a glitched suit frame
+TORQUE_FRACTION = 1.0    # 1.0 = no cap. Booster's motor command has no torque limit field; capping by
+                         # clamping targets weakened balance even at 1.0, so it is not done unless asked (< 1)
 TILT_LIMIT = 0.6         # rad of trunk roll or pitch, as lindy_deploy.py (the robot's own check uses this too)
 OFF_TARGET_LIMIT = 0.7   # rad between Lindy's trunk up-axis and the target's. Booster's own dance policy leans ~29 deg off
                          # its target and recovers; 40 deg still stops a real fall in MuJoCo before the trunk is low
@@ -32,10 +37,13 @@ class SafetyFilter:
     """Joint targets (any fixed joint order, numpy) -> targets that are safe to send. `lo`, `hi`, `kp` and
     `effort` are per joint in that order."""
 
-    def __init__(self, lo, hi, kp, effort, dt, torque_fraction=TORQUE_FRACTION, max_speed=MAX_SPEED,
+    def __init__(self, lo, hi, kp, effort, dt, kd=None, torque_fraction=TORQUE_FRACTION, max_speed=MAX_SPEED,
                  ramp=RAMP_SECONDS):
         self.lo, self.hi = np.asarray(lo, float), np.asarray(hi, float)
-        self.reach = torque_fraction * np.asarray(effort, float) / np.asarray(kp, float)
+        self.kp = np.asarray(kp, float)
+        self.kd = np.zeros_like(self.kp) if kd is None else np.asarray(kd, float)
+        self.reach = torque_fraction * np.asarray(effort, float) / self.kp
+        self.capped = torque_fraction < 1.0
         self.step = max_speed * dt
         self.dt, self.ramp = dt, ramp
         self.start_pose = self.prev = None
@@ -47,14 +55,16 @@ class SafetyFilter:
         self.prev = self.start_pose.copy()
         self.t = 0.0
 
-    def __call__(self, targets, q):
+    def __call__(self, targets, q, dq=None):
         targets, q = np.asarray(targets, float), np.asarray(q, float)
+        lead = 0.0 if dq is None else self.kd * np.asarray(dq, float) / self.kp   # where the D term leaves zero torque
         self.t += self.dt
         if self.ramp > 0:
             a = min(1.0, self.t / self.ramp)
             targets = self.start_pose + a * (targets - self.start_pose)
         targets = np.clip(targets, self.prev - self.step, self.prev + self.step)
-        targets = np.clip(targets, q - self.reach, q + self.reach)
+        if self.capped:
+            targets = np.clip(targets, q + lead - self.reach, q + lead + self.reach)
         targets = np.clip(targets, self.lo, self.hi)
         self.prev = targets
         return targets
@@ -84,7 +94,7 @@ def problem(quat_wxyz, stream_age, target_quat_wxyz=None):
         if off > OFF_TARGET_LIMIT:
             return "trunk %.0f deg off the target (falling)" % math.degrees(off)
     roll, pitch = tilt(quat_wxyz)
-    if abs(roll) > TILT_LIMIT or abs(pitch) > TILT_LIMIT:
+    if target_quat_wxyz is None and (abs(roll) > TILT_LIMIT or abs(pitch) > TILT_LIMIT):  # no target to compare
         return "trunk tilted %.0f deg" % math.degrees(max(abs(roll), abs(pitch)))
     if stream_age > STREAM_TIMEOUT:
         return "no suit frame for %.2f s" % stream_age

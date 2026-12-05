@@ -100,6 +100,7 @@ class WarpTrackingEnv:
 
         self.sim2mj, self.mj2sim = T(ref.sim2mj, torch.long), T(ref.mj2sim, torch.long)
         self.kp, self.kd, self.effort = T(ref.kp), T(ref.kd), T(ref.effort)
+        self.live_lo, self.live_hi, self.live_step = T(ref.live_lo), T(ref.live_hi), float(ref.live_step)
         self.default_sim, self.action_scale_sim = T(ref.default_sim), T(ref.action_scale_sim)
         self.soft_lo, self.soft_hi, self.hard_lo, self.hard_hi = (T(ref.soft_lo), T(ref.soft_hi), T(ref.hard_lo),
                                                                   T(ref.hard_hi))
@@ -313,6 +314,9 @@ class WarpTrackingEnv:
     def act(self, action):
         """One 50 Hz policy step: PD on the joint targets with each world's actuator delay."""
         target = (self.default_sim + action * self.action_scale_sim)[:, self.mj2sim]
+        prev = self.targets[:, -1]   # live_safety.SafetyFilter's defaults, as mj_env.live_filter
+        target = torch.minimum(torch.maximum(target, prev - self.live_step), prev + self.live_step)
+        target = torch.minimum(torch.maximum(target, self.live_lo), self.live_hi)
         self.targets = torch.cat([self.targets[:, 1:], target.unsqueeze(1)], 1)
         # target issued j policy steps ago is active once 4 j + k >= delay, at physics sub-step k
         ar = torch.arange(self.n, device=self.dev)

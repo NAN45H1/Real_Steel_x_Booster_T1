@@ -142,6 +142,11 @@ class TrackingEnv(gym.Env):
         self.default_sim = self.default_mj[self.sim2mj]
         scale = np.array(T1BeyondMimicControllerCfg().policy.action_scale_factors)
         self.action_scale_sim = (scale * self.effort / self.kp)[self.sim2mj]
+        # what live_safety.SafetyFilter does to every target on Lindy, so the policy trains with it
+        import lindy_deploy
+        import live_safety
+        self.live_lo, self.live_hi = (np.array(b, float) for b in lindy_deploy.limit_bounds())
+        self.live_step = live_safety.MAX_SPEED * POLICY_DT
         lo, hi = self.model.jnt_range[1:, 0], self.model.jnt_range[1:, 1]
         mid, half = (lo + hi) / 2, (hi - lo) / 2 * SOFT_LIMIT_FACTOR
         self.soft_lo, self.soft_hi = mid - half, mid + half
@@ -267,12 +272,19 @@ class TrackingEnv(gym.Env):
         mujoco.mj_forward(self.model, d)
         self.last_action = np.zeros(23)
         self.target_mj = joints_mj.copy()
+        self.issued_mj = joints_mj.copy()
         self.pending = []  # (physics step it takes effect, target)
         self.physics_step = 0
         self.steps = 0
         return self._obs(), {}
 
     # ------------------------------------------------ step
+
+    def live_filter(self, target_mj):
+        """live_safety.SafetyFilter's defaults (speed limit, joint limits) on a target in mj order."""
+        t = np.clip(target_mj, self.issued_mj - self.live_step, self.issued_mj + self.live_step)
+        self.issued_mj = np.clip(t, self.live_lo, self.live_hi)
+        return self.issued_mj
 
     def _pd_steps(self, target_mj):
         d = self.data
@@ -337,6 +349,7 @@ class TrackingEnv(gym.Env):
         mujoco.mj_forward(self.model, d)
         self.last_action = np.zeros(23)
         self.target_mj = self.default_mj.copy()
+        self.issued_mj = self.default_mj.copy()
         self.pending = []
         self.physics_step = 0
         self.steps = 0
@@ -345,7 +358,7 @@ class TrackingEnv(gym.Env):
         """Apply one policy action for one 50 Hz step (PD on the joint targets, with the actuator delay)."""
         action = np.asarray(action, dtype=np.float64)
         target_sim = self.default_sim + action * self.action_scale_sim
-        self._pd_steps(target_sim[self.mj2sim])
+        self._pd_steps(self.live_filter(target_sim[self.mj2sim]))
         self.steps += 1
         self.prev_action, self.last_action = self.last_action, action
         return action

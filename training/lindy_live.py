@@ -17,8 +17,8 @@ What happens:
      Stand the way you calibrated, then A (or r): Lindy follows you.
   4. Ctrl-C, --seconds reached, or the suit stream lost for 0.25 s: Booster's Walking mode takes over.
 
-Safety: live_safety.py's filter on every joint target (2 s ramp-in from the standing pose, a speed limit
-against suit glitches, motor torque capped at --torque of its limit, 0.7 by default, and the joint limits);
+Safety: live_safety.py's filter on every joint target (the joint limits and a 40 rad/s speed limit against
+suit glitches; the policy trained with exactly these; --torque < 1 adds an experimental torque cap);
 a stop when the trunk is 0.7 rad off where the suit wants it (falling): Damping on Lindy; plus everything
 lindy_deploy.py does (joint targets inside the limits, tilt / lost robot state / wrong
 robot -> Damping mode at once, booster_deploy's stop when the trunk is >60 deg off the target), plus the
@@ -88,7 +88,7 @@ def live_policy_class(base, port, actor, calibration, seconds, torque_fraction):
             r = self.robot
             self.safe = live_safety.SafetyFilter(lo, hi, np.asarray(r.joint_stiffness, float),
                                                  np.asarray(r.effort_limit, float), controller.cfg.policy_dt,
-                                                 torque_fraction=torque_fraction)
+                                                 kd=np.asarray(r.joint_damping, float), torque_fraction=torque_fraction)
 
         def reset(self):
             self.init_root_yaw_quat_w_inv = lab_math.quat_inv(lab_math.yaw_quat_zxy(self.robot.data.root_quat_w))
@@ -114,7 +114,8 @@ def live_policy_class(base, port, actor, calibration, seconds, torque_fraction):
             try:
                 raw = super().inference()
                 q = self.robot.data.joint_pos.cpu().numpy()
-                targets = torch.tensor(self.safe(raw.cpu().numpy(), q), dtype=raw.dtype, device=raw.device)
+                dq = self.robot.data.joint_vel.cpu().numpy()
+                targets = torch.tensor(self.safe(raw.cpu().numpy(), q, dq), dtype=raw.dtype, device=raw.device)
                 why = live_safety.problem(self.robot.data.root_quat_w.cpu().numpy(), 0.0,
                                           self.cmd_root_quat_w.cpu().numpy())
                 if why:   # falling, or tilted past TILT_LIMIT (on Lindy the portal checks the IMU for that too)
@@ -181,7 +182,7 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=14043, help="Rokoko Studio Custom stream port")
     ap.add_argument("--actor", help="Rokoko actor name (default: the first with every bone)")
     ap.add_argument("--torque", type=float, default=None,
-                    help="cap motor torque at this fraction of its limit (default live_safety.TORQUE_FRACTION, 0.7)")
+                    help="cap motor torque at this fraction of its limit (experimental: 1.0 = no cap, the default)")
     args = ap.parse_args(raw)
     if args.seconds is not None and args.seconds <= 0:
         ap.error("--seconds must be positive")
