@@ -70,19 +70,22 @@ While a program runs, the app sends Lindy nothing but STOP: the program has the 
 
 ## Start it from the laptop: the launcher window
 
-`app/lindy_launcher.py` does all of the above from a laptop window, with no terminal: you type the hotspot
-password and Lindy's SSH password (user `booster`) into it; neither is saved.
+`app/lindy_launcher.py` does all of the above from a laptop window, with no terminal, in the order Booster's app
+does: you type the Wi-Fi password and Lindy's SSH password (user `booster`) into it; neither is saved.
 
 ```powershell
 pip install paramiko==5.1.0 bleak==1.1.1
 python app/lindy_launcher.py              # Windows: or double-click app/start_lindy_launcher.cmd
 ```
 
-- **Put Lindy on this Wi-Fi**: the Bluetooth join below; fills in Lindy's new address.
-- **Find Lindy**: looks for Lindy (SSH open) on the laptop's Wi-Fi.
-- **Copy new version to Lindy**: this checkout's committed `app/` and `training/` into `~/lindy` on Lindy.
-- **Start app** / **Stop app**: runs `~/lindy/app/lindy_app.py` with the code, its output in the window.
-  Closing the window stops it.
+1. **Find Lindy**: **Search Bluetooth** lists the Booster robots nearby; pick Lindy.
+2. **Lindy's Wi-Fi**: **Show networks Lindy sees**, pick one, type its password, **Connect Lindy to this
+   network** (the Bluetooth join below). It fills in Lindy's new address and says if this laptop is on
+   another network.
+3. **Control Lindy**: **Start and control** logs in, copies the app and installs Booster's SDK the first time,
+   starts `~/lindy/app/lindy_app.py` with the code and opens its page. **Stop app** or closing the window stops
+   it. **Find on Wi-Fi** looks for Lindy if its address changed; **Copy new version to Lindy** sends this
+   checkout's committed `app/` and `training/`.
 
 If every joint reads 0 on the page, Lindy's emergency stop is pressed.
 
