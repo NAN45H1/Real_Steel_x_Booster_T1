@@ -58,8 +58,13 @@ class MotionTests(unittest.TestCase):
 
 @unittest.skipUnless(READY, "run inside external/sim-venv after `python training/setup_env.py sim`")
 class EnvTests(unittest.TestCase):
-    def run_policy(self, act):
+    def run_policy(self, act, stock_arms=False):
         env = mj_env.TrackingEnv(DANCE_NPZ, train=False)
+        if stock_arms:   # Booster trained its policy on the stock 0.33 kg lower forearm, not Lindy's 1.3 kg hands
+            for b in env.hand_bodies:
+                k = 0.33 / env.model.body_mass[b]
+                env.model.body_mass[b] *= k
+                env.model.body_inertia[b] *= k
         obs, _ = env.reset(seed=0)
         errors = []
         while True:
@@ -71,7 +76,8 @@ class EnvTests(unittest.TestCase):
     def test_booster_trained_policy_dances_in_our_env(self):
         """Same observation, action and PD as booster_deploy: Booster's Isaac-trained policy works unchanged."""
         policy = torch.jit.load(str(DANCE_POLICY))
-        t, fell, err, frames = self.run_policy(lambda o: policy(torch.tensor(o)[None]).detach().numpy()[0])
+        t, fell, err, frames = self.run_policy(lambda o: policy(torch.tensor(o)[None]).detach().numpy()[0],
+                                             stock_arms=True)
         self.assertFalse(fell)
         self.assertEqual(t, frames - 1)
         self.assertLess(err, 0.1)

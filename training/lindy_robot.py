@@ -32,7 +32,8 @@ LINDY = T1_DIR / "T1_23dof_lindy.xml"   # written next to the stock model so its
 HANDS = {                      # ESTIMATES (2026-12-05) from Mike's photos and his 6 STLs of the printed wrist
                                # (uusimmat_kai/43_i..vi, in mm). Not weighed. The wrist (a 56 mm cylinder, a ring, two
                                # motor brackets) then the Inspire hand, held rigid: the policy doesn't drive it (yet).
-    "mass": 1.30,              # kg per arm, replacing the stock 0.33 kg part: Mike weighed the left wrist+hand (2026-12-05)
+    "mass": {"left": 1.30, "right": 1.58},   # kg, replacing the stock 0.33 kg part: Mike weighed each wrist+hand
+                               # (2026-12-05)
     "mount": 0.0,              # m from the elbow yaw joint along the forearm to the wrist's base
     "com": 0.22,               # m from the wrist's base to the centre of mass (wrist parts ~0.10 out, hand ~0.29)
     "length": 0.40,            # m wrist base -> fingertips: printed stack ~0.21 (STLs) + hand ~0.19
@@ -56,11 +57,12 @@ def build_xml():
             spec.delete(g)
         forearm.mass, forearm.inertia, forearm.explicitinertial = 0.01, [1e-6, 1e-6, 1e-6], True  # just the joint's output
         hand = forearm.add_body(name=side + "_inspire_hand", pos=[0.0, sign * h["mount"], 0.0])
-        hand.mass = h["mass"]
+        mass = h["mass"][side]
+        hand.mass = mass
         hand.ipos = [0.0, sign * h["com"], 0.0]
         # a solid box of the hand's size, for its inertia
         a, b, c = h["thickness"], h["length"], h["width"]
-        hand.inertia = [h["mass"] / 12 * (b * b + c * c), h["mass"] / 12 * (a * a + c * c), h["mass"] / 12 * (a * a + b * b)]
+        hand.inertia = [mass / 12 * (b * b + c * c), mass / 12 * (a * a + c * c), mass / 12 * (a * a + b * b)]
         hand.explicitinertial = True
         hand.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=[a / 2, b / 2, c / 2], pos=[0.0, sign * b / 2, 0.0],
                       contype=1, conaffinity=1, density=0, rgba=[0.85, 0.85, 0.85, 1.0])
@@ -82,8 +84,8 @@ def main():
     path = mjcf_path()
     stock, lindy = (mujoco.MjModel.from_xml_path(str(p)) for p in (STOCK, path))
     print("Wrote %s" % path)
-    print("Mass: stock %.2f kg, Lindy %.2f kg (%.2f kg wrist+hand on the %s arm replacing the stock lower forearm, ESTIMATED)"
-          % (stock.body_mass.sum(), lindy.body_mass.sum(), HANDS["mass"], "+".join(HAND_SIDES)))
+    print("Mass: stock %.2f kg, Lindy %.2f kg (wrist+hand %s kg replacing the stock lower forearm)"
+          % (stock.body_mass.sum(), lindy.body_mass.sum(), ", ".join("%s %.2f" % (k, HANDS["mass"][k]) for k in HAND_SIDES)))
     print("Joints and order unchanged:", [stock.joint(j).name for j in range(stock.njnt)]
           == [lindy.joint(j).name for j in range(lindy.njnt)])
     return 0
