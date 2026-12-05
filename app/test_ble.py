@@ -1,7 +1,10 @@
 """Tests for lindy_ble.py against a fake Lindy that speaks Booster's Bluetooth protocol."""
 import asyncio
+import sys
 import unittest
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lindy_ble as ble
 from lindy_ble import decode, encode
 
