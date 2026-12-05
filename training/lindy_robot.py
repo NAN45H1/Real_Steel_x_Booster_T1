@@ -32,14 +32,14 @@ LINDY = T1_DIR / "T1_23dof_lindy.xml"   # written next to the stock model so its
 HANDS = {                      # ESTIMATES (2026-12-05) from Mike's photos and his 6 STLs of the printed wrist
                                # (uusimmat_kai/43_i..vi, in mm). Not weighed. The wrist (a 56 mm cylinder, a ring, two
                                # motor brackets) then the Inspire hand, held rigid: the policy doesn't drive it (yet).
-    "mass": 0.90,              # kg per arm, replacing the stock 0.33 kg part: hand 0.54 + 2 wrist motors + ~0.14 printed
+    "mass": 1.30,              # kg per arm, replacing the stock 0.33 kg part: Mike weighed the left wrist+hand (2026-12-05)
     "mount": 0.0,              # m from the elbow yaw joint along the forearm to the wrist's base
     "com": 0.22,               # m from the wrist's base to the centre of mass (wrist parts ~0.10 out, hand ~0.29)
     "length": 0.40,            # m wrist base -> fingertips: printed stack ~0.21 (STLs) + hand ~0.19
     "width": 0.08,             # m across the palm
     "thickness": 0.056,        # m: the wrist cylinder's diameter
 }
-HAND_MASS_SCALE = (0.5, 1.5)   # training randomises each hand's mass by this factor (the estimate may be off)
+HAND_MASS_SCALE = (0.8, 1.2)   # training randomises each hand's mass by this factor (weighed; cables, grip loads)
 HAND_SIDES = ("left", "right")  # Mike (2026-12-05): both arms get the wrist and hand (only the left has it so far)
 HAND_BODIES = tuple(side + "_inspire_hand" for side in HAND_SIDES)
 

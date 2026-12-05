@@ -333,7 +333,7 @@ EXAM2 = {"HARD_LAG_FRAMES": 5, "HARD_JOINT_NOISE": 0.02, "HARD_SHOVE_N": 90.0, "
 def exam2(policy, motions):
     """Exam 2, nothing the policy trained against: motions it never trained on (the held-out pieces), each on
     its own and all chained into one stream, through live_safety, with stronger trouble than --hard: 100 ms
-    more lag, 0.02 rad jitter, 90 N shoves every 3-6 s, floor friction down to half, hand weight +-50%.
+    more lag, 0.02 rad jitter, 90 N shoves every 3-6 s, floor friction down to half, hand weight +-20%.
     Scores balance: a run passes if Lindy never falls (or trips the fall stop)."""
     saved = {k: globals()[k] for k in EXAM2}
     globals().update(EXAM2)
@@ -409,7 +409,7 @@ def main(argv=None):
     lv.add_argument("policy")
     lv.add_argument("takes", nargs="+")
     lv.add_argument("--torque", type=float, default=None)
-    lv.add_argument("--hard", action="store_true", help="add suit lag and jitter, random shoves, hand weight +-50%%")
+    lv.add_argument("--hard", action="store_true", help="add suit lag and jitter, random shoves, hand weight +-20%%")
     e2 = sub.add_parser("exam2", help="unseen motions alone and chained, with stronger trouble than live --hard")
     e2.add_argument("policy")
     e2.add_argument("motions", nargs="+", help="T1 motions (.npz) or takes it never trained on")
