@@ -29,17 +29,19 @@ T1_DIR = REPO / "external" / "booster_assets" / "robots" / "T1"
 STOCK = T1_DIR / "T1_23dof.xml"
 LINDY = T1_DIR / "T1_23dof_lindy.xml"   # written next to the stock model so its mesh paths still resolve
 
-HANDS = {                      # ESTIMATES, see the docstring. The custom wrist (3D-printed part + 2 motors) is
-                               # included as part of the hand, held rigid: the policy doesn't drive it (yet).
-    "mass": 0.85,              # kg per arm, replacing the stock 0.33 kg part: Inspire RH56DFX 0.54 + wrist ~0.3
+HANDS = {                      # ESTIMATES (2026-12-05) from Mike's photos and his 6 STLs of the printed wrist
+                               # (uusimmat_kai/43_i..vi, in mm). Not weighed. The wrist (a 56 mm cylinder, a ring, two
+                               # motor brackets) then the Inspire hand, held rigid: the policy doesn't drive it (yet).
+    "mass": 0.90,              # kg per arm, replacing the stock 0.33 kg part: hand 0.54 + 2 wrist motors + ~0.14 printed
     "mount": 0.0,              # m from the elbow yaw joint along the forearm to the wrist's base
-    "com": 0.15,               # m from the wrist's base to the wrist+hand centre of mass
-    "length": 0.28,            # m wrist base -> fingertips (wrist ~0.11 + hand 0.17)
-    "width": 0.075,            # m across the palm
-    "thickness": 0.045,        # m
+    "com": 0.22,               # m from the wrist's base to the centre of mass (wrist parts ~0.10 out, hand ~0.29)
+    "length": 0.40,            # m wrist base -> fingertips: printed stack ~0.21 (STLs) + hand ~0.19
+    "width": 0.08,             # m across the palm
+    "thickness": 0.056,        # m: the wrist cylinder's diameter
 }
 HAND_MASS_SCALE = (0.5, 1.5)   # training randomises each hand's mass by this factor (the estimate may be off)
-HAND_BODIES = ("left_inspire_hand", "right_inspire_hand")
+HAND_SIDES = ("left", "right")  # Mike (2026-12-05): both arms get the wrist and hand (only the left has it so far)
+HAND_BODIES = tuple(side + "_inspire_hand" for side in HAND_SIDES)
 
 
 def build_xml():
@@ -47,7 +49,8 @@ def build_xml():
     import mujoco
     spec = mujoco.MjSpec.from_file(str(STOCK))
     h = HANDS
-    for side, sign in (("left", 1.0), ("right", -1.0)):   # the left forearm points along +y, the right along -y
+    for side in HAND_SIDES:
+        sign = 1.0 if side == "left" else -1.0   # the left forearm points along +y, the right along -y
         forearm = spec.body(side + "_elbow_yaw_link")
         for g in list(forearm.geoms):   # the stock lower forearm and hand are gone on Lindy
             spec.delete(g)
@@ -79,8 +82,8 @@ def main():
     path = mjcf_path()
     stock, lindy = (mujoco.MjModel.from_xml_path(str(p)) for p in (STOCK, path))
     print("Wrote %s" % path)
-    print("Mass: stock %.2f kg, Lindy %.2f kg (%.2f kg wrist+hand per arm replacing the stock lower forearm, ESTIMATED)"
-          % (stock.body_mass.sum(), lindy.body_mass.sum(), HANDS["mass"]))
+    print("Mass: stock %.2f kg, Lindy %.2f kg (%.2f kg wrist+hand on the %s arm replacing the stock lower forearm, ESTIMATED)"
+          % (stock.body_mass.sum(), lindy.body_mass.sum(), HANDS["mass"], "+".join(HAND_SIDES)))
     print("Joints and order unchanged:", [stock.joint(j).name for j in range(stock.njnt)]
           == [lindy.joint(j).name for j in range(lindy.njnt)])
     return 0
