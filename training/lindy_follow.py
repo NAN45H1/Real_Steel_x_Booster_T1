@@ -121,6 +121,14 @@ def follow_safe(policy, frames, torque_fraction, fault=None, watch=False, **filt
     damping_from = None
     frames = iter(frames)
     joints = speed = trunk = None
+    hard = fault is not None and fault[0] == "hard"
+    if hard:   # ("hard", seed): what live use adds on top of a clean recording, all at once
+        rng = np.random.default_rng(fault[1])
+        import lindy_robot
+        for b in lindy_robot.HAND_BODIES:           # the hands' real weight is still a guess
+            env.model.body_mass[env.model.body(b).id] *= rng.uniform(*lindy_robot.HAND_MASS_SCALE)
+        lag = []                                     # suit -> robot latency on top of the policy's own
+        next_shove, shove_until, shove = rng.uniform(*HARD_SHOVE_EVERY), -1.0, np.zeros(2)
     try:
         while True:
             tick = time.monotonic()
@@ -128,6 +136,12 @@ def follow_safe(policy, frames, torque_fraction, fault=None, watch=False, **filt
             qpos = None if (fault and fault[0] == "cutout" and now >= fault[1]) else next(frames, "end")
             if isinstance(qpos, str):
                 break
+            if hard and not isinstance(qpos, str):
+                lag.append(qpos)
+                qpos = lag.pop(0) if len(lag) > HARD_LAG_FRAMES else lag[0]   # the first frame until the lag fills
+                if qpos is not None:
+                    qpos = np.array(qpos, float)
+                    qpos[7:] += rng.normal(0.0, HARD_JOINT_NOISE, 23)   # suit / retargeting jitter
             if qpos is not None:
                 last_frame = now
                 qpos = np.array(qpos, float)
@@ -138,6 +152,13 @@ def follow_safe(policy, frames, torque_fraction, fault=None, watch=False, **filt
             env.data.xfrc_applied[:] = 0
             if fault and fault[0] == "shove" and fault[1] <= now < fault[1] + 0.2:
                 d.xfrc_applied[trunk_id, 1] = fault[2]
+            if hard:
+                if now >= next_shove:
+                    a = rng.uniform(0, 2 * math.pi)
+                    shove = HARD_SHOVE_N * np.array([math.cos(a), math.sin(a)])
+                    shove_until, next_shove = now + 0.2, now + rng.uniform(*HARD_SHOVE_EVERY)
+                if now < shove_until:
+                    d.xfrc_applied[trunk_id, :2] = shove
             if stop is None:
                 stop = live_safety.problem(d.qpos[3:7], now - last_frame, trunk)
                 if stop is not None:
@@ -261,6 +282,10 @@ def _yaw(q):
     return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
 
 
+HARD_LAG_FRAMES = 3          # 60 ms more suit latency
+HARD_JOINT_NOISE = 0.015     # rad of jitter on every target joint, every frame
+HARD_SHOVE_N = 60.0          # a 0.2 s shove in a random direction ...
+HARD_SHOVE_EVERY = (4.0, 8.0)  # ... every this many seconds
 LOWEST_FOLLOWABLE = 0.45   # m of target trunk height; lower is kneeling, crawling or lying down
 
 
@@ -294,7 +319,7 @@ def stitched_frames(takes, blend=1.0, fps=50, cut=None):
     return out
 
 
-def live_check(policy, takes, torque_fraction=None):
+def live_check(policy, takes, torque_fraction=None, hard=False):
     """The live-teleop exam: every take on its own, then all of them chained into one stream, all through
     live_safety's filter (torque capped) and stops, as lindy_live.py runs. Returns (passed, total, lines)."""
     import live_safety
@@ -312,7 +337,7 @@ def live_check(policy, takes, torque_fraction=None):
     passed, lines = 0, []
     for name, frames in runs:
         frames = list(frames())
-        r = follow_safe(policy, frames, tf)
+        r = follow_safe(policy, frames, tf, ("hard", len(lines)) if hard else None)
         ok = r["stop"] is None and r["fell_at"] is None
         passed += ok
         lines.append("%-26s %s %5.1f of %5.1f s%s, %.3f rad off" % (
@@ -342,6 +367,7 @@ def main(argv=None):
     lv.add_argument("policy")
     lv.add_argument("takes", nargs="+")
     lv.add_argument("--torque", type=float, default=None)
+    lv.add_argument("--hard", action="store_true", help="add suit lag and jitter, random shoves, hand weight +-50%%")
     args = ap.parse_args(raw)
 
     if Path(sys.prefix).resolve() != SIM_VENV.resolve():
@@ -352,9 +378,9 @@ def main(argv=None):
         return subprocess.call([str(py), str(Path(__file__).resolve()), *raw])
     sys.path[:0] = [str(DEPLOY), str(TRAINING)]
     if args.cmd == "live":
-        passed, total, lines = live_check(load_policy(args.policy), args.takes, args.torque)
+        passed, total, lines = live_check(load_policy(args.policy), args.takes, args.torque, args.hard)
         print("\n".join(lines))
-        print("Live exam: %d of %d PASS" % (passed, total))
+        print("%s exam: %d of %d PASS" % ("Hard live" if args.hard else "Live", passed, total))
         return 0 if passed == total else 1
     if args.cmd == "safety":
         return 0 if safety_check(load_policy(args.policy), args.take, args.torque, args.watch) else 1

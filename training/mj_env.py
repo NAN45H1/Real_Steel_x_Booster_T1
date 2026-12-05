@@ -52,6 +52,9 @@ POSE_RANGE = np.array([0.05, 0.05, 0.01, 0.1, 0.1, 0.2])        # x y z roll pit
 VELOCITY_RANGE = np.array([0.5, 0.5, 0.2, 0.52, 0.52, 0.78])    # same order, +-
 JOINT_POS_RANGE = 0.1
 OBS_NOISE = {"ori": 0.05, "ang_vel": 0.2, "joint_pos": 0.01, "joint_vel": 0.5}
+# the target itself is noisy live: suit and retargeting jitter on the joint angles, and the joint speeds are
+# frame-to-frame differences of them (live_suit.LiveTarget). Trained with this on top of the robot's own noise.
+CMD_NOISE = {"joint_pos": 0.02, "joint_vel": 1.5}
 REWARD_STD = {"anchor_pos": 0.3, "anchor_ori": 0.4, "body_pos": 0.3, "body_ori": 0.4, "body_lin_vel": 1.0,
               "body_ang_vel": 3.14}
 REWARD_WEIGHT = {"anchor_pos": 0.5, "anchor_ori": 0.5, "body_pos": 1.0, "body_ori": 1.0, "body_lin_vel": 1.0,
@@ -207,6 +210,8 @@ class TrackingEnv(gym.Env):
         if self.train:
             for k, n in OBS_NOISE.items():
                 parts[k] = parts[k] + self.np_random.uniform(-n, n, parts[k].shape)
+            target_joint_pos = target_joint_pos + self.np_random.uniform(-1, 1, 23) * CMD_NOISE["joint_pos"]
+            target_joint_vel = target_joint_vel + self.np_random.uniform(-1, 1, 23) * CMD_NOISE["joint_vel"]
         return np.concatenate([target_joint_pos, target_joint_vel, parts["ori"], parts["ang_vel"],
                                parts["joint_pos"], parts["joint_vel"], self.last_action]).astype(np.float32)
 

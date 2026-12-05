@@ -20,7 +20,7 @@ import mujoco_warp as mjw
 
 import lindy_robot
 import mj_env
-from mj_env import (ADAPTIVE_KERNEL, ADAPTIVE_UNIFORM, ANCHOR_ORI_LIMIT, ANCHOR_Z_LIMIT, BIN_SECONDS, DECIMATION,
+from mj_env import (CMD_NOISE, ADAPTIVE_KERNEL, ADAPTIVE_UNIFORM, ANCHOR_ORI_LIMIT, ANCHOR_Z_LIMIT, BIN_SECONDS, DECIMATION,
                     DELAY_STEPS, EE_Z_LIMIT, EPISODE_SECONDS, FRICTION_RANGE, JOINT_POS_RANGE, MASS_SCALE, OBS_NOISE,
                     OBS_SIZE, POLICY_DT, POSE_RANGE, PUSH_INTERVAL, REWARD_STD, REWARD_WEIGHT, TRUNK_COM_RANGE,
                     VELOCITY_RANGE)
@@ -263,6 +263,8 @@ class WarpTrackingEnv:
         if noise:
             parts = [p + self._u(-n, n, p.shape) for p, n in
                      zip(parts, (OBS_NOISE["ori"], OBS_NOISE["ang_vel"], OBS_NOISE["joint_pos"], OBS_NOISE["joint_vel"]))]
+            target_joint_pos = target_joint_pos + self._u(-1, 1, target_joint_pos.shape) * CMD_NOISE["joint_pos"]
+            target_joint_vel = target_joint_vel + self._u(-1, 1, target_joint_vel.shape) * CMD_NOISE["joint_vel"]
         return torch.cat([target_joint_pos, target_joint_vel, *parts, self.last_action], -1)
 
     def obs(self):
