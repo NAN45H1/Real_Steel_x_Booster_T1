@@ -17,7 +17,7 @@ the simulator, on any PC) and any phone on the same Wi-Fi opens it in the browse
 | Live suit follow (`lindy_live.py`), arm follow (`t1_arm_follow.py`) | no | yes |
 | MuJoCo simulator with Booster's walking policy, shown on the phone | no | `--sim` |
 | Skill library (one robot) | yes | Skills: Booster's gestures and dances plus every policy we trained, in one list |
-| Wi-Fi setup | over Bluetooth (Booster's private protocol) | Wi-Fi panel on Lindy (NetworkManager), reached over Lindy's cable or hotspot |
+| Wi-Fi setup | over Bluetooth | over Bluetooth with Booster's own protocol (`lindy_ble.py`, from a laptop), and a Wi-Fi panel on the page |
 | Logs | upload to Booster | Logs panel: every program's output, download as a zip |
 | PC | no | same page in a PC browser: two columns, W A S D / Q E to walk, Esc is STOP |
 | Firmware updates, joint zero calibration, agents, action teaching, group control | yes | no: keep Booster's app for these (Booster's private API) |
@@ -68,6 +68,22 @@ How our programs run from the phone:
 While a program runs, the app sends Lindy nothing but STOP: the program has the robot, with all its own checks
 (approved policy only, tilt or lost state goes to Damping, joint limits).
 
+## Get Lindy on Wi-Fi over Bluetooth
+
+`app/lindy_ble.py` does what Booster's app does over Bluetooth, from a laptop next to Lindy (Windows, Mac or
+Linux). It speaks Booster's own Bluetooth protocol, read from their app (v1.8.3); not yet tried on Lindy.
+
+```powershell
+pip install bleak==1.1.1
+python app/lindy_ble.py info             # serial number, version, robot password on/off. Changes nothing
+python app/lindy_ble.py wifi             # Wi-Fi networks Lindy sees. Changes nothing
+python app/lindy_ble.py join "MyWiFi"    # asks for the Wi-Fi password, prints Lindy's new IP
+python app/lindy_ble.py hotspot on       # Lindy's own Wi-Fi: prints its password; Lindy is then 192.168.50.1
+```
+
+With a robot password set in Booster's app, add `--login`. Like Booster's app, the Wi-Fi password crosses
+Bluetooth unencrypted. Then start this app on Lindy and open `http://<Lindy's IP>:8080`.
+
 ## Claude drives Lindy
 
 `app/lindy_mcp.py` is an MCP server: Claude (Claude Code or Claude Desktop) drives Lindy through the app and
@@ -102,5 +118,5 @@ The page has no password beyond the 6-digit code; use it only on your own Wi-Fi.
 ## Tests
 
 ```bash
-external/sim-venv/bin/python -m unittest app/test_app.py     # Windows: external\sim-venv\Scripts\python
+external/sim-venv/bin/python -m unittest app/test_app.py app/test_ble.py    # Windows: external\sim-venv\Scripts\python
 ```
