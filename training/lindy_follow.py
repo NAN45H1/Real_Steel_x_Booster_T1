@@ -261,14 +261,17 @@ def _yaw(q):
     return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
 
 
-def stitched_frames(takes, blend=1.0, fps=50):
+LOWEST_FOLLOWABLE = 0.45   # m of target trunk height; lower is kneeling, crawling or lying down
+
+
+def stitched_frames(takes, blend=1.0, fps=50, cut=None):
     """Several takes as one continuous stream, the way one person moves from one thing to the next: each take
     is turned and moved to carry on where the last one ended (heading and floor position), then blended in over
     `blend` s. Every take keeps its own calibration (they are different people)."""
     import numpy as np
     out, last = [], None
     for take in takes:
-        frames = [np.array(f, float) for f in take_frames(take)]
+        frames = [np.array(f, float) for f in (cut or list)(take_frames(take))]
         if last is not None:
             dyaw = _yaw(last[3:7]) - _yaw(frames[0][3:7])
             c, s_ = math.cos(dyaw), math.sin(dyaw)
@@ -296,8 +299,16 @@ def live_check(policy, takes, torque_fraction=None):
     live_safety's filter (torque capped) and stops, as lindy_live.py runs. Returns (passed, total, lines)."""
     import live_safety
     tf = live_safety.TORQUE_FRACTION if torque_fraction is None else torque_fraction
-    runs = [(Path(t).stem, lambda t=t: take_frames(t)) for t in takes]
-    runs.append(("all %d chained" % len(takes), lambda: stitched_frames(takes)))
+    def doable(frames):   # up to where the person goes to the floor: no T1 policy should follow that
+        out = []
+        for f in frames:
+            if f[2] < LOWEST_FOLLOWABLE:
+                break
+            out.append(f)
+        return out
+
+    runs = [(Path(t).stem, lambda t=t: doable(take_frames(t))) for t in takes]
+    runs.append(("all %d chained" % len(takes), lambda: stitched_frames(takes, cut=doable)))
     passed, lines = 0, []
     for name, frames in runs:
         frames = list(frames())
