@@ -1,0 +1,8 @@
+{
+  "motion": "lafan1",
+  "trained_in": "MuJoCo Warp on the GPU (mjw_env.py, lindy_gpu_train.py PPO)",
+  "env_steps": 2138112000,
+  "iteration": 21750,
+  "checkpoint": "training\\logs\\mjw\\lafan1\\model_21750.pt",
+  "exported": "2026-12-05T06:16:26"
+}

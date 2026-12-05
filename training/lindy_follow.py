@@ -127,6 +127,7 @@ def follow_safe(policy, frames, torque_fraction, fault=None, watch=False, **filt
         import lindy_robot
         for b in lindy_robot.HAND_BODIES:           # the hands' real weight is still a guess
             env.model.body_mass[env.model.body(b).id] *= rng.uniform(*lindy_robot.HAND_MASS_SCALE)
+        env.model.geom_friction[:, 0] *= rng.uniform(*HARD_FRICTION)
         lag = []                                     # suit -> robot latency on top of the policy's own
         next_shove, shove_until, shove = rng.uniform(*HARD_SHOVE_EVERY), -1.0, np.zeros(2)
     try:
@@ -286,6 +287,7 @@ HARD_LAG_FRAMES = 3          # 60 ms more suit latency
 HARD_JOINT_NOISE = 0.015     # rad of jitter on every target joint, every frame
 HARD_SHOVE_N = 60.0          # a 0.2 s shove in a random direction ...
 HARD_SHOVE_EVERY = (4.0, 8.0)  # ... every this many seconds
+HARD_FRICTION = (1.0, 1.0)   # floor friction scale (exam 2: slipperier)
 LOWEST_FOLLOWABLE = 0.45   # m of target trunk height; lower is kneeling, crawling or lying down
 
 
@@ -296,7 +298,7 @@ def stitched_frames(takes, blend=1.0, fps=50, cut=None):
     import numpy as np
     out, last = [], None
     for take in takes:
-        frames = [np.array(f, float) for f in (cut or list)(take_frames(take))]
+        frames = [np.array(f, float) for f in (cut or list)(frames_of(take))]
         if last is not None:
             dyaw = _yaw(last[3:7]) - _yaw(frames[0][3:7])
             c, s_ = math.cos(dyaw), math.sin(dyaw)
@@ -317,6 +319,46 @@ def stitched_frames(takes, blend=1.0, fps=50, cut=None):
         out.extend(frames)
         last = frames[-1]
     return out
+
+
+def frames_of(src):
+    """T1 target frames from a suit take (.jsonl, through the live retargeter) or a T1 motion (.npz)."""
+    return take_frames(src) if str(src).endswith(".jsonl") else motion_frames(src)
+
+
+EXAM2 = {"HARD_LAG_FRAMES": 5, "HARD_JOINT_NOISE": 0.02, "HARD_SHOVE_N": 90.0, "HARD_SHOVE_EVERY": (3.0, 6.0),
+         "HARD_FRICTION": (0.5, 1.0)}
+
+
+def exam2(policy, motions):
+    """Exam 2, nothing the policy trained against: motions it never trained on (the held-out pieces), each on
+    its own and all chained into one stream, through live_safety, with stronger trouble than --hard: 100 ms
+    more lag, 0.02 rad jitter, 90 N shoves every 3-6 s, floor friction down to half, hand weight +-50%.
+    Scores balance: a run passes if Lindy never falls (or trips the fall stop)."""
+    saved = {k: globals()[k] for k in EXAM2}
+    globals().update(EXAM2)
+    try:
+        def doable(frames):
+            out = []
+            for f in frames:
+                if f[2] < LOWEST_FOLLOWABLE:
+                    break
+                out.append(f)
+            return out
+        runs = [(Path(m).stem, lambda m=m: doable(frames_of(m))) for m in motions]
+        runs.append(("all %d chained" % len(motions), lambda: stitched_frames(motions, cut=doable)))
+        passed, lines = 0, []
+        for i, (name, frames) in enumerate(runs):
+            frames = list(frames())
+            r = follow_safe(policy, frames, 1.0, ("hard", 1000 + i))
+            ok = r["stop"] is None and r["fell_at"] is None
+            passed += ok
+            lines.append("%-30s %s %5.1f of %5.1f s%s, %.3f rad off" % (
+                name, "PASS" if ok else "FAIL", r["seconds"], len(frames) / 50.0,
+                "" if ok else " (%s)" % (r["stop"] or "fell"), r["mean_joint_error"]))
+        return passed, len(runs), lines
+    finally:
+        globals().update(saved)
 
 
 def live_check(policy, takes, torque_fraction=None, hard=False):
@@ -368,6 +410,9 @@ def main(argv=None):
     lv.add_argument("takes", nargs="+")
     lv.add_argument("--torque", type=float, default=None)
     lv.add_argument("--hard", action="store_true", help="add suit lag and jitter, random shoves, hand weight +-50%%")
+    e2 = sub.add_parser("exam2", help="unseen motions alone and chained, with stronger trouble than live --hard")
+    e2.add_argument("policy")
+    e2.add_argument("motions", nargs="+", help="T1 motions (.npz) or takes it never trained on")
     args = ap.parse_args(raw)
 
     if Path(sys.prefix).resolve() != SIM_VENV.resolve():
@@ -377,6 +422,11 @@ def main(argv=None):
             return 1
         return subprocess.call([str(py), str(Path(__file__).resolve()), *raw])
     sys.path[:0] = [str(DEPLOY), str(TRAINING)]
+    if args.cmd == "exam2":
+        passed, total, lines = exam2(load_policy(args.policy), args.motions)
+        print("\n".join(lines))
+        print("Exam 2: %d of %d PASS" % (passed, total))
+        return 0 if passed == total else 1
     if args.cmd == "live":
         passed, total, lines = live_check(load_policy(args.policy), args.takes, args.torque, args.hard)
         print("\n".join(lines))

@@ -1,0 +1,40 @@
+iteration 21750: live exam 7 of 7, hard 7 of 7, stayed up on 20 of 23, 16 of 23 PASS
+   live aiming2_subject3           PASS  31.0 of  31.0 s, 0.215 rad off
+   live dance2_subject4            PASS  31.0 of  31.0 s, 0.181 rad off
+   live fight1_subject5            PASS  31.0 of  31.0 s, 0.210 rad off
+   live multipleActions1_subject2  PASS  17.6 of  17.6 s, 0.167 rad off
+   live run2_subject4              PASS  31.0 of  31.0 s, 0.161 rad off
+   live walk3_subject4             PASS  31.0 of  31.0 s, 0.137 rad off
+   live all 6 chained              PASS 177.6 of 177.6 s, 0.183 rad off
+   live Live exam: 7 of 7 PASS
+   hard aiming2_subject3           PASS  31.0 of  31.0 s, 0.204 rad off
+   hard dance2_subject4            PASS  31.0 of  31.0 s, 0.187 rad off
+   hard fight1_subject5            PASS  31.0 of  31.0 s, 0.208 rad off
+   hard multipleActions1_subject2  PASS  17.6 of  17.6 s, 0.160 rad off
+   hard run2_subject4              PASS  31.0 of  31.0 s, 0.161 rad off
+   hard walk3_subject4             PASS  31.0 of  31.0 s, 0.139 rad off
+   hard all 6 chained              PASS 177.6 of 177.6 s, 0.181 rad off
+   hard Hard live exam: 7 of 7 PASS
+   aiming1_subject1_020: Joints : 0.146 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   aiming1_subject4_000: Joints : 0.189 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   aiming2_subject3_010: Joints : 0.282 rad average distance from the target | Result : FAIL, stayed up but did not follow (joints off by more than 0.20 rad)
+   aiming2_subject5_004: Joints : 0.168 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   dance1_subject3_001: Joints : 0.160 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   dance1_subject3_005: Joints : 0.210 rad average distance from the target | Result : FAIL, fell at 3.7 s
+   dance2_subject3_014: Joints : 0.171 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   dance2_subject4_015: Joints : 0.154 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   fight1_subject5_015: Joints : 0.199 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   fightAndSports1_subject4_007: Joints : 0.173 rad average distance from the target | Result : FAIL, fell at 9.5 s
+   jumps1_subject2_004: Joints : 0.204 rad average distance from the target | Result : FAIL, stayed up but did not follow (joints off by more than 0.20 rad)
+   jumps1_subject5_023: Joints : 0.199 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   multipleActions1_subject2_013: Joints : 0.156 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   push1_subject2_001: Joints : 0.118 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   pushAndStumble1_subject5_000: Joints : 0.138 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   run1_subject5_003: Joints : 0.203 rad average distance from the target | Result : FAIL, stayed up but did not follow (joints off by more than 0.20 rad)
+   run2_subject4_012: Joints : 0.193 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   walk1_subject1_021: Joints : 0.156 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   walk1_subject1_025: Joints : 0.245 rad average distance from the target | Result : FAIL, stayed up but did not follow (joints off by more than 0.20 rad)
+   walk1_subject5_000: Joints : 0.275 rad average distance from the target | Result : FAIL, fell at 6.1 s
+   walk2_subject3_002: Joints : 0.127 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   walk2_subject3_010: Joints : 0.171 rad average distance from the target | Result : PASS, followed the whole stream and stayed up
+   walk3_subject4_007: Joints : 0.125 rad average distance from the target | Result : PASS, followed the whole stream and stayed up

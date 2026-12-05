@@ -1,0 +1,55 @@
+Exam 2 (lindy_follow.py exam2, 23 held-out motions alone + chained, 100 ms lag, 0.02 rad jitter, 90 N shoves every 3-6 s, floor friction 0.5-1x, hands +-50%), 2026-12-05:
+
+== iteration 21750 (best on live + hard exams)
+aiming1_subject1_020           PASS  10.0 of  10.0 s, 0.158 rad off
+aiming1_subject4_000           PASS  10.0 of  10.0 s, 0.183 rad off
+aiming2_subject3_010           PASS  10.0 of  10.0 s, 0.286 rad off
+aiming2_subject5_004           PASS  10.0 of  10.0 s, 0.163 rad off
+dance1_subject3_001            PASS  10.0 of  10.0 s, 0.164 rad off
+dance1_subject3_005            PASS  10.0 of  10.0 s, 0.169 rad off
+dance2_subject3_014            PASS  10.0 of  10.0 s, 0.170 rad off
+dance2_subject4_015            FAIL  10.0 of  10.0 s (trunk 43 deg off the target (falling)), 0.174 rad off
+fight1_subject5_015            FAIL  10.0 of  10.0 s (fell), 0.201 rad off
+fightAndSports1_subject4_007   FAIL  10.0 of  10.0 s (trunk 41 deg off the target (falling)), 0.180 rad off
+jumps1_subject2_004            FAIL  10.0 of  10.0 s (trunk 42 deg off the target (falling)), 0.210 rad off
+jumps1_subject5_023            PASS  10.0 of  10.0 s, 0.199 rad off
+multipleActions1_subject2_013  PASS  10.0 of  10.0 s, 0.161 rad off
+push1_subject2_001             PASS  10.0 of  10.0 s, 0.110 rad off
+pushAndStumble1_subject5_000   PASS  10.0 of  10.0 s, 0.144 rad off
+run1_subject5_003              PASS  10.0 of  10.0 s, 0.196 rad off
+run2_subject4_012              PASS  10.0 of  10.0 s, 0.192 rad off
+walk1_subject1_021             PASS  10.0 of  10.0 s, 0.153 rad off
+walk1_subject1_025             PASS  10.0 of  10.0 s, 0.246 rad off
+walk1_subject5_000             PASS  10.0 of  10.0 s, 0.287 rad off
+walk2_subject3_002             PASS  10.0 of  10.0 s, 0.129 rad off
+walk2_subject3_010             PASS  10.0 of  10.0 s, 0.170 rad off
+walk3_subject4_007             PASS  10.0 of  10.0 s, 0.128 rad off
+all 23 chained                 FAIL  84.1 of 252.0 s (trunk 43 deg off the target (falling)), 0.184 rad off
+Exam 2: 19 of 24 PASS
+
+== iteration 28750 (latest)
+aiming1_subject1_020           PASS  10.0 of  10.0 s, 0.150 rad off
+aiming1_subject4_000           PASS  10.0 of  10.0 s, 0.188 rad off
+aiming2_subject3_010           PASS  10.0 of  10.0 s, 0.290 rad off
+aiming2_subject5_004           PASS  10.0 of  10.0 s, 0.170 rad off
+dance1_subject3_001            PASS  10.0 of  10.0 s, 0.137 rad off
+dance1_subject3_005            PASS  10.0 of  10.0 s, 0.171 rad off
+dance2_subject3_014            PASS  10.0 of  10.0 s, 0.165 rad off
+dance2_subject4_015            PASS  10.0 of  10.0 s, 0.159 rad off
+fight1_subject5_015            FAIL  10.0 of  10.0 s (trunk 40 deg off the target (falling)), 0.196 rad off
+fightAndSports1_subject4_007   FAIL  10.0 of  10.0 s (trunk 41 deg off the target (falling)), 0.198 rad off
+jumps1_subject2_004            PASS  10.0 of  10.0 s, 0.194 rad off
+jumps1_subject5_023            FAIL   6.1 of  10.0 s (trunk 41 deg off the target (falling)), 0.212 rad off
+multipleActions1_subject2_013  PASS  10.0 of  10.0 s, 0.153 rad off
+push1_subject2_001             PASS  10.0 of  10.0 s, 0.117 rad off
+pushAndStumble1_subject5_000   PASS  10.0 of  10.0 s, 0.140 rad off
+run1_subject5_003              PASS  10.0 of  10.0 s, 0.182 rad off
+run2_subject4_012              PASS  10.0 of  10.0 s, 0.186 rad off
+walk1_subject1_021             PASS  10.0 of  10.0 s, 0.162 rad off
+walk1_subject1_025             PASS  10.0 of  10.0 s, 0.293 rad off
+walk1_subject5_000             PASS  10.0 of  10.0 s, 0.240 rad off
+walk2_subject3_002             PASS  10.0 of  10.0 s, 0.129 rad off
+walk2_subject3_010             PASS  10.0 of  10.0 s, 0.153 rad off
+walk3_subject4_007             PASS  10.0 of  10.0 s, 0.129 rad off
+all 23 chained                 FAIL 109.7 of 252.0 s (trunk 50 deg off the target (falling)), 0.180 rad off
+Exam 2: 20 of 24 PASS
