@@ -68,6 +68,24 @@ How our programs run from the phone:
 While a program runs, the app sends Lindy nothing but STOP: the program has the robot, with all its own checks
 (approved policy only, tilt or lost state goes to Damping, joint limits).
 
+## Start it from the laptop: the launcher window
+
+`app/lindy_launcher.py` does all of the above from a laptop window, with no terminal: you type the hotspot
+password and Lindy's SSH password (user `booster`) into it; neither is saved.
+
+```powershell
+pip install paramiko==5.1.0 bleak==1.1.1
+python app/lindy_launcher.py              # Windows: or double-click app/start_lindy_launcher.cmd
+```
+
+- **Put Lindy on this Wi-Fi**: the Bluetooth join below; fills in Lindy's new address.
+- **Find Lindy**: looks for Lindy (SSH open) on the laptop's Wi-Fi.
+- **Copy new version to Lindy**: this checkout's committed `app/` and `training/` into `~/lindy` on Lindy.
+- **Start app** / **Stop app**: runs `~/lindy/app/lindy_app.py` with the code, its output in the window.
+  Closing the window stops it.
+
+If every joint reads 0 on the page, Lindy's emergency stop is pressed.
+
 ## Get Lindy on Wi-Fi over Bluetooth
 
 `app/lindy_ble.py` does what Booster's app does over Bluetooth, from a laptop next to Lindy (Windows, Mac or

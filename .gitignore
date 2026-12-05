@@ -10,3 +10,4 @@ training/logs/
 training/motions/
 app/logs/
 app/recordings/
+app/lindy_launcher.json
