@@ -113,7 +113,8 @@ short walk; head; wave. The SDK calls are the ones in booster_robotics_sdk_pytho
 `RotateHead`, `WaveHand`, `Handshake`, `Dance`, `GetUp`, `LieDown`, `GetStatus`, `GetRobotInfo`,
 `B1LowStateSubscriber`, `B1BatteryStateSubscriber`); if Lindy's firmware wants an older SDK, pip install that version.
 
-The page has no password beyond the 6-digit code; use it only on your own Wi-Fi.
+The page has no password beyond the 6-digit code; use it only on your own Wi-Fi. `--no-code` drops the code too, like
+Booster's app with its robot password off: then anyone on that Wi-Fi can open the page and drive Lindy.
 
 ## Tests
 
