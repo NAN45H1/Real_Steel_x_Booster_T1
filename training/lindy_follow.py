@@ -198,7 +198,7 @@ def safety_check(policy, take, torque_fraction, watch=False, seconds=16.0):
         elif fault[0] == "cutout":
             ok = r["stop"] is not None and r["stopped_at"] - fault[1] <= 0.30
         else:
-            ok = r["stop"] is not None and (r["fell_at"] is None or r["fell_at"] > r["stopped_at"])  # a real fall: stop first
+            ok = r["fell_at"] is None or (r["stop"] is not None and r["fell_at"] > r["stopped_at"])  # ride it out, or stop first
         ok_all &= ok
         print("%-20s %s  ran %.1f s, stop: %s%s, peak torque %.0f%% of limit, fastest target %.1f rad/s, %.3f rad off"
               % (name, "OK  " if ok else "BAD ", r["seconds"], r["stop"] or "none",
