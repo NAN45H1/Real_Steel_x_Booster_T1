@@ -143,6 +143,10 @@ class Launcher:
         self.update_btn = ttk.Button(row, text="Copy new version to Lindy", command=self.update)
         for b in (self.start_btn, self.stop_btn, self.open_btn, self.update_btn):
             b.pack(side="left", padx=3)
+        self.skills_btn = ttk.Button(f3, text="Set up our skills on Lindy (once)", command=self.setup_skills)
+        self.skills_btn.grid(row=6, column=0, columnspan=2, sticky="w", **pad)
+        ttk.Label(f3, text="Needed for our motions, live follow and arm follow; Lindy needs internet.",
+                  foreground="#666").grid(row=7, column=0, columnspan=3, sticky="w", **pad)
         ttk.Label(f3, text="Before driving: emergency stop released, Lindy in the gantry, remote in hand.",
                   foreground="#a40").grid(row=5, column=0, columnspan=3, sticky="w", **pad)
 
@@ -430,6 +434,33 @@ class Launcher:
             finally:
                 client.close()
         self.background(work, self.update_btn)
+
+    def setup_skills(self):
+        """training/setup_env.py robot on Lindy: booster_deploy, the T1 models and the policy venv."""
+        login = self.login()
+
+        def work():
+            if self.chan is not None:
+                return self.say("Stop the app first, then set up the skills.")
+            client = self.connect(*login)
+            try:
+                if self.run_quick(client, "test -f ~/lindy/training/setup_env.py")[0] != 0:
+                    self.copy_app(client)
+                self.say("Setting up our skills on Lindy (downloads; can take many minutes)...")
+                chan = client.get_transport().open_session()
+                chan.get_pty()
+                chan.exec_command("cd ~/lindy && python3 -u training/setup_env.py robot 2>&1")
+                while True:
+                    data = chan.recv(4096)
+                    if not data:
+                        break
+                    self.say(data.decode(errors="replace").replace("\r", "").rstrip("\n"))
+                status = chan.recv_exit_status()
+                self.say("Skills set up on Lindy." if status == 0 else
+                         "Setup stopped with an error (exit %d): see above." % status)
+            finally:
+                client.close()
+        self.background(work, self.skills_btn, self.start_btn)
 
     def close(self):
         if self.chan is not None:
