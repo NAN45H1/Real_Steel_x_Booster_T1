@@ -46,6 +46,13 @@ ARM_BONES = {side: (side + "UpperArm", side + "LowerArm", side + "Hand") for sid
 REQUIRED_BONES = set(TORSO_BONES) | {b for bones in ARM_BONES.values() for b in bones}
 
 SINGULAR = 0.15  # below this sine, the angle the solver would need is ill-defined (arm or elbow nearly straight)
+# Every arm direction has two shoulder solutions: arm down is pitch 0, roll -1.57 (left), or pitch -pi, roll +1.57
+# (same direction, shoulder turned round). The left roll limit is -1.623, so an arm hanging just a little inward
+# (common in mocap: wide human shoulders) puts the natural solution a few degrees past its limit. Rejecting it outright
+# picked the turned-round one, which "closest to the previous answer" then kept (a third of the AMASS clips). Instead
+# a solution past a limit is clamped and pays OUT_OF_LIMITS per rad^2 past it: a few degrees costs far less than the
+# ~pi^2 jump to the other branch, which is only taken when the natural one is far out of reach (> ~0.6 rad).
+OUT_OF_LIMITS = 50.0
 
 
 # -- small vector / rotation helpers (pure python; runs anywhere) ---------------------------------
@@ -151,8 +158,8 @@ def _blend(prev, new, s):
 def solve_left_arm(u, f, prev=LEFT_REST, limits=LEFT_LIMITS):
     """Left-arm angles whose upper arm points along u and forearm along f (trunk frame).
 
-    Every mirror solution inside the limits is tried; the one closest to prev wins. If none fits,
-    the closest one is clamped into the limits.
+    Every mirror solution is tried, clamped into the limits (paying OUT_OF_LIMITS for how far past them); the
+    cheapest, i.e. closest to prev, wins.
     """
     u, f = unit(u), unit(f)
     candidates = []
@@ -171,17 +178,15 @@ def solve_left_arm(u, f, prev=LEFT_REST, limits=LEFT_LIMITS):
             candidates.append((pitch, roll, twist, elbow))
     best, best_cost = None, None
     for c in candidates:
-        fitted = []
+        fitted, past = [], 0.0
         for i, (a, lim) in enumerate(zip(c, limits)):
-            a = _fit(a, lim, prev[i])
-            if a is None:
-                break
-            fitted.append(a)
-        inside = len(fitted) == 4
-        if not inside:
-            fitted = [clamp(_fit(a, (-1e9, 1e9), prev[i]), *lim)
-                      for i, (a, lim) in enumerate(zip(c, limits))]
-        cost = sum((a - p) ** 2 for a, p in zip(fitted, prev)) + (0.0 if inside else 1e6)
+            inside = _fit(a, lim, prev[i])
+            if inside is None:   # the nearest equivalent angle to the limits, clamped; pay for how far past
+                raw = min((a + 2 * math.pi * k for k in (-1, 0, 1)), key=lambda x: abs(x - clamp(x, *lim)))
+                inside = clamp(raw, *lim)
+                past += (raw - inside) ** 2
+            fitted.append(inside)
+        cost = sum((a - p) ** 2 for a, p in zip(fitted, prev)) + OUT_OF_LIMITS * past
         if best_cost is None or cost < best_cost:
             best, best_cost = tuple(fitted), cost
     return best

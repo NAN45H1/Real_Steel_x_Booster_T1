@@ -266,14 +266,18 @@ class T1:
         self.stand = np.array([STAND.get(j, 0.0) for j in JOINTS])
         arm_dofs = {6 + j for sl in ARMS.values() for j in range(sl.start, sl.stop)}
         self.ik_dofs = [k for k in range(self.m.nv) if k not in arm_dofs]
+        self.reset()
+        x = lambda n: self.d.xpos[self.body[n]].copy()
+        self.leg_length = float(np.linalg.norm(x("left_knee_pitch_link") - x("left_hip_pitch_link"))
+                                + np.linalg.norm(x("left_ankle_roll_link") - x("left_knee_pitch_link")))
+
+    def reset(self):
+        """Standing pose: the IK and the arm solver start every new motion from here."""
         self.d.qpos[:] = 0
         self.d.qpos[3] = 1
         self.d.qpos[7:] = self.stand
         self.d.qpos[2] = 0.68
         self._fk()
-        x = lambda n: self.d.xpos[self.body[n]].copy()
-        self.leg_length = float(np.linalg.norm(x("left_knee_pitch_link") - x("left_hip_pitch_link"))
-                                + np.linalg.norm(x("left_ankle_roll_link") - x("left_knee_pitch_link")))
 
     def _fk(self):
         self.mj.mj_kinematics(self.m, self.d)
@@ -361,6 +365,7 @@ def retarget(pos, robot=None, ref=0):
     """Bone positions at FPS, in Rokoko axes -> (N, 30) T1 CSV rows. Frame `ref` is the human standing
     straight with feet flat (a suit take starts that way; bvh_to_t1.py picks one in a mocap clip)."""
     robot = robot or T1()
+    robot.reset()   # a robot reused for many clips must not carry the last clip's pose (and arm branch) over
     pos = to_robot_axes(pos, ref)
     scale = robot.leg_length / human_leg_length(pos)
     tg = human_targets(pos, scale, ref)
