@@ -26,6 +26,18 @@ ap.add_argument("--stock", action="store_true", help="Booster's stock T1 (no han
 ap.add_argument("--video", action="store_true", help="record each run to training/logs/isaac_check/")
 AppLauncher.add_app_launcher_args(ap)
 args = ap.parse_args()
+if len(args.motions) > 1:   # a second Isaac Lab env in one process hangs: one process per motion
+    import re
+    import subprocess
+    up, rest = 0, [a for a in sys.argv[1:] if a not in args.motions]
+    for m in args.motions:
+        out = subprocess.run([sys.executable, __file__, *rest, m], capture_output=True, text=True).stdout
+        line = [ln for ln in out.splitlines() if re.match(r"^\S+\s+(UP|FELL) ", ln)]
+        print(line[0] if line else "%-32s ERROR (see: python %s %s %s)" % (Path(m).stem, __file__, args.policy, m),
+              flush=True)
+        up += bool(line) and " UP " in line[0]
+    print("Isaac Lab: stayed up on %d of %d" % (up, len(args.motions)), flush=True)
+    sys.exit(0)
 args.headless = True
 if args.video:
     args.enable_cameras = True
@@ -50,6 +62,10 @@ def run(policy, motion):
     if not args.stock:
         cfg.scene.robot.spawn.asset_path = str(lindy_robot.urdf_path())
     cfg.commands.motion.motion_file = str(Path(motion).resolve())
+    # judge falls here (trunk height, tilt) the way lindy_follow.py does, not by the training terminations
+    for name in list(vars(cfg.terminations)):
+        if name != "time_out" and not name.startswith("_"):
+            setattr(cfg.terminations, name, None)
     frames = len(np.load(motion)["joint_pos"])
     cfg.episode_length_s = frames / 50.0 + 1.0
     env = gym.make(TASK, cfg=cfg, render_mode="rgb_array" if args.video else None)
@@ -66,7 +82,9 @@ def run(policy, motion):
             obs, _, terminated, truncated, _ = env.step(policy(obs["policy"]))
             cmd = env.unwrapped.command_manager.get_term("motion")
             err.append(float((robot.data.joint_pos - cmd.joint_pos).abs().mean()))
-            if bool(terminated.any()) or float(robot.data.body_pos_w[0, trunk, 2]) < FELL_Z:
+            z = float(robot.data.body_pos_w[0, trunk, 2] - env.unwrapped.scene.env_origins[0, 2])
+            up_z = float(robot.data.projected_gravity_b[0, 2])   # -1 upright
+            if z < FELL_Z or up_z > -0.5:   # on the floor, or tilted past 60 deg
                 fell_at = (i + 1) / 50.0
                 break
     env.close()
