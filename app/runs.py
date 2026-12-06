@@ -80,9 +80,18 @@ class Run:
         logs.mkdir(parents=True, exist_ok=True)
         self.log_file = logs / ("%s_%s.log" % (time.strftime("%Y-%m-%d_%H-%M-%S"), kind))
         env = dict(os.environ, PYTHONUNBUFFERED="1")
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
-        self.proc = subprocess.Popen(self.argv, cwd=str(cwd), env=env, stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
+        self._tty = None
+        if os.name == "nt":
+            self.proc = subprocess.Popen(self.argv, cwd=str(cwd), env=env, stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        else:
+            # A terminal, not pipes: booster_deploy reads single keys (x = Custom mode, r = start) only from a tty,
+            # and that is the way in when Lindy's remote doesn't reach the program.
+            import pty
+            self._tty, child = pty.openpty()
+            self.proc = subprocess.Popen(self.argv, cwd=str(cwd), env=env, stdin=child, stdout=child, stderr=child)
+            os.close(child)
         self._append("$ %s\n" % " ".join(self.argv))
         threading.Thread(target=self._read, name="run_output", daemon=True).start()
         for a in answers:
@@ -96,11 +105,20 @@ class Run:
 
     def _read(self):
         while True:
-            chunk = self.proc.stdout.read1(4096)
+            if self._tty is None:
+                chunk = self.proc.stdout.read1(4096)
+            else:
+                try:
+                    chunk = os.read(self._tty, 4096)
+                except OSError:  # EIO: the program has exited and closed the terminal
+                    chunk = b""
             if not chunk:
                 break
-            self._append(chunk.decode("utf-8", "replace"))
+            self._append(chunk.decode("utf-8", "replace").replace("\r\n", "\n"))
         self.proc.wait()
+        if self._tty is not None:
+            os.close(self._tty)
+            self._tty = None
         self._append("\n[exited with code %d]\n" % self.proc.returncode)
 
     @property
@@ -112,9 +130,12 @@ class Run:
         if not self.running:
             return
         try:
-            self.proc.stdin.write((text + "\n").encode())
-            self.proc.stdin.flush()
-        except (BrokenPipeError, OSError):
+            if self._tty is None:
+                self.proc.stdin.write((text + "\n").encode())
+                self.proc.stdin.flush()
+            else:
+                os.write(self._tty, (text + "\n").encode())
+        except (BrokenPipeError, OSError, TypeError, AttributeError):
             pass
 
     def stop(self):

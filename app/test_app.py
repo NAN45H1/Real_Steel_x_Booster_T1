@@ -273,6 +273,34 @@ class CommandTest(unittest.TestCase):
 
 
 class RunTest(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "programs get a terminal on Lindy (Linux) only")
+    def test_single_keys_reach_a_program_reading_its_terminal(self):
+        # booster_deploy's keyboard: only when stdin is a tty, cbreak mode, one key at a time (x, then r)
+        script = textwrap.dedent("""
+            import select, sys, tty
+            print("tty", sys.stdin.isatty(), flush=True)
+            print("got", input(), flush=True)
+            tty.setcbreak(sys.stdin.fileno())
+            keys = ""
+            while len(keys.split()) < 2:
+                if not select.select([sys.stdin], [], [], 5)[0]:
+                    break
+                keys += sys.stdin.read(1)
+            print("keys", keys.split(), flush=True)
+        """)
+        r = runs.Run("motion", [sys.executable, "-c", script], HERE, ["yes"], logs=Path(tempfile.mkdtemp()))
+        deadline = time.monotonic() + 5
+        while "got yes" not in r.state()["output"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        r.send("x")
+        r.send("r")
+        r.proc.wait(5)
+        time.sleep(0.2)
+        out = r.state()["output"]
+        self.assertIn("tty True", out)
+        self.assertIn("keys ['x', 'r']", out)
+        self.assertNotIn("\r\n", out)
+
     def test_answers_prompts_and_stops_with_ctrl_c(self):
         script = textwrap.dedent("""
             import time

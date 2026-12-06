@@ -62,7 +62,11 @@ How our programs run from the phone:
 2. Set "Stop after" (5 s for first runs) and press **Play motion** (or **Follow me live**). The app answers the
    program's `yes` prompt; its output shows on the phone.
 3. On the remote: **X** for Custom mode, then **A** to start, exactly as when the program runs from a terminal.
-   **Send Enter** answers the program's other prompts (live follow's calibration).
+   If the remote doesn't reach the program, the page's **x** and **r** buttons are the same keys typed in its
+   terminal (the app runs it in one on Lindy). **Send Enter** answers the program's other prompts (live follow's
+   calibration).
+   On firmware 1.6.2 neither works: booster_deploy needs `booster_rpc_service` (firmware 1.7.2 or newer) to
+   switch modes, and Lindy's joystick service failed (`Package 'joy' not found`), so the remote's topic was gone.
 4. **Stop program** is Ctrl-C: the program hands Lindy back its own way (Walking). **STOP** is Damping at once.
 
 While a program runs, the app sends Lindy nothing but STOP: the program has the robot, with all its own checks
