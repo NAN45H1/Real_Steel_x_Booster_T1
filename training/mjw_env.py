@@ -307,7 +307,7 @@ class WarpTrackingEnv:
             "body_ori": torch.mean(qangle(rel_quat, quat) ** 2, -1),
             "body_lin_vel": torch.mean(torch.sum((self.m_body_lin[f][:, self.track_motion] - lin) ** 2, -1), -1),
             "body_ang_vel": torch.mean(torch.sum((self.m_body_ang[f][:, self.track_motion] - ang) ** 2, -1), -1),
-            "joint_pos": torch.mean((self.qpos[:, 7:] - self.m_joint_pos[f]) ** 2, -1),
+            "joint_pos": torch.mean((self.qpos[:, 7:][:, self.sim2mj] - self.m_joint_pos[f]) ** 2, -1),  # motion order
         }
         terms = {k: REWARD_WEIGHT[k] * torch.exp(-e / REWARD_STD[k] ** 2) for k, e in err.items()}
         q = self.qpos[:, 7:]
