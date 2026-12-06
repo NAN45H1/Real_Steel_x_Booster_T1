@@ -43,7 +43,7 @@ SDK_VERSION = "1.6.5"
 class Lindy:
     """The SDK side: Lindy's state in, joint targets out (streamed by a thread), modes."""
 
-    def __init__(self, sdk, net=""):
+    def __init__(self, sdk, net="127.0.0.1"):
         self.sdk = sdk
         sdk.ChannelFactory.Instance().Init(0, net)
         self.client = sdk.B1LocoClient()
@@ -334,7 +334,8 @@ def main(argv=None, sdk=None, lines=None):
     ap.add_argument("--seconds", type=float, help="play only the first SECONDS of the motion")
     ap.add_argument("--hold-only", type=float, metavar="SECONDS",
                     help="no policy: Custom mode, prepare pose for SECONDS, then back (the first test on a new firmware)")
-    ap.add_argument("--net", default="", help="network interface for the SDK (default: Booster's default)")
+    # As app/robots.py: with "" the SDK wants a FASTRTPS_DEFAULT_PROFILES_FILE and creates no DDS participant.
+    ap.add_argument("--net", default="127.0.0.1", help="address for Booster's SDK (default 127.0.0.1, as the app)")
     args = ap.parse_args(argv)
     for v in (args.seconds, args.hold_only):
         if v is not None and v <= 0:
