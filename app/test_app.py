@@ -258,6 +258,41 @@ class CollectTest(unittest.TestCase):
         self.assertIn("battery 80", text)  # unchanged values are listed once
 
 
+class AutostartTest(unittest.TestCase):
+    """The launcher's 'Start on power-on': its crontab line goes in once and comes out again (fake crontab)."""
+
+    @unittest.skipIf(sys.platform == "win32", "runs Lindy's (Linux) shell commands")
+    def test_on_twice_then_off(self):
+        import os
+        import subprocess
+        sys.modules.setdefault("tkinter", types.SimpleNamespace(messagebox=None, ttk=None))
+        sys.modules.setdefault("tkinter.messagebox", types.SimpleNamespace())
+        sys.modules.setdefault("tkinter.ttk", types.SimpleNamespace())
+        import lindy_launcher as launcher
+        d = Path(tempfile.mkdtemp())
+        tab = d / "tab"
+        tab.write_text("0 3 * * * backup.sh\n")
+        fake = d / "crontab"
+        fake.write_text('#!/bin/bash\nif [ "$1" = "-l" ]; then cat %s; else t=$(cat); printf "%%s\\n" "$t" > %s; fi\n'
+                        % (tab, tab))  # as crontab: reads all of stdin, then installs it
+        fake.chmod(0o755)
+        env = dict(os.environ, PATH="%s:%s" % (d, os.environ["PATH"]))
+        sh = lambda c: subprocess.run(["bash", "-c", c], env=env).returncode  # noqa: E731
+        self.assertNotEqual(sh(launcher.AUTOSTART_IS_ON), 0)
+        sh(launcher.autostart_on_command())
+        sh(launcher.autostart_on_command())
+        self.assertEqual(sh(launcher.AUTOSTART_IS_ON), 0)
+        lines = tab.read_text().splitlines()
+        self.assertEqual(lines[0], "0 3 * * * backup.sh")  # the robot's own lines stay
+        self.assertEqual(sum("@reboot bash ~/lindy/autostart.sh" in x for x in lines), 1)
+        sh(launcher.AUTOSTART_OFF)
+        self.assertEqual(tab.read_text().splitlines(), ["0 3 * * * backup.sh"])
+        script = launcher.autostart_script("246810")
+        self.assertIn("app/lindy_app.py --code 246810", script)
+        self.assertIn(launcher.ROS_SETUP, script)
+        self.assertIn("--no-code", launcher.autostart_script(""))
+
+
 class CommandTest(unittest.TestCase):
     def test_commands(self):
         argv, _, answers = runs.command("motion", "/p/boxing", 5, sim=False, firmware="1.8.1.2-release")
