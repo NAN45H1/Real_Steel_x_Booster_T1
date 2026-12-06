@@ -75,8 +75,16 @@ def mjcf_path():
     """Lindy's model file, written (or rewritten when this file's numbers changed) on first use."""
     xml = build_xml()
     if not LINDY.exists() or LINDY.read_text() != xml:
-        LINDY.write_text(xml)
+        _write_atomic(LINDY, xml)
     return LINDY
+
+
+def _write_atomic(path, text):
+    """Write so a process reading the file at the same moment (parallel evals, training) never sees it half-written."""
+    import os
+    tmp = path.with_name("%s.%d.tmp" % (path.name, os.getpid()))
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 
 STOCK_URDF = T1_DIR / "T1_23dof.urdf"
@@ -115,7 +123,7 @@ def urdf_path():
     """Lindy's URDF, written (or rewritten when this file's numbers changed) on first use."""
     text = build_urdf()
     if not LINDY_URDF.exists() or LINDY_URDF.read_text() != text:
-        LINDY_URDF.write_text(text)
+        _write_atomic(LINDY_URDF, text)
     return LINDY_URDF
 
 
