@@ -247,8 +247,17 @@ def setup_robot():
     deploy = booster("booster_deploy")
     booster("booster_assets")
     say("Python environment for running policies on Lindy: " + str(ROBOT_VENV))
+    # CPU PyTorch (~100 MB): our policies are small and run on the CPU at 50 Hz. booster_deploy's requirements
+    # say just "torch", which on Lindy's aarch64 pulls PyPI's CUDA build and ~3.5 GB of NVIDIA libraries.
+    cpu_torch = TORCH_CPU[0].split("==")[1] + "+cpu"
+    old = installed_version(venv_python(ROBOT_VENV), "torch") if ROBOT_VENV.exists() else None
+    if old and old != cpu_torch:
+        say("Removing the robot environment with the CUDA PyTorch (%s): starting it again with the CPU one" % old)
+        shutil.rmtree(ROBOT_VENV)
     py = make_venv(ROBOT_VENV)
-    pip(py, "-r", deploy / "requirements.txt")
+    if installed_version(py, "torch") != cpu_torch:
+        pip(py, *TORCH_CPU)
+    pip(py, "-r", deploy / "requirements.txt")  # torch is already there, so pip keeps the CPU one
     say("Done. Before each run, load Booster's ROS 2 interface:\n"
         "     source /opt/booster/BoosterRos2Interface/install/setup.bash\n"
         "     python3 training/lindy_deploy.py --seconds 5\n"

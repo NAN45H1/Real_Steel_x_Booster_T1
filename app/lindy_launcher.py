@@ -13,6 +13,7 @@ Lindy's address, login and app code are remembered in app/lindy_launcher.json.
 import asyncio
 import json
 import queue
+import re
 import socket
 import subprocess
 import sys
@@ -32,6 +33,7 @@ SETTINGS = HERE / "lindy_launcher.json"
 ROS_SETUP = "/opt/booster/BoosterRos2Interface/install/setup.bash"
 DEFAULTS = {"ssid": "Dm", "ip": "172.20.10.3", "user": "booster", "code": "123456", "robot": ""}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # terminal colour / redraw codes, shown as junk in the window
 
 
 def load_settings():
@@ -296,7 +298,8 @@ class Launcher:
         with sftp.open("lindy_app.tar", "wb") as f:
             f.write(tar)
         sftp.close()
-        status, text = self.run_quick(client, "mkdir -p ~/lindy && tar -xf ~/lindy_app.tar -C ~/lindy")
+        status, text = self.run_quick(
+            client, "mkdir -p ~/lindy && tar -xf ~/lindy_app.tar -C ~/lindy && rm -f ~/lindy_app.tar")
         if status != 0:
             raise RuntimeError("unpacking on Lindy failed: %s" % text)
         self.say("Copied (%d KB)." % (len(tar) // 1024))
@@ -388,17 +391,21 @@ class Launcher:
                 return self.say("Stop the app first, then set up the skills.")
             client = self.connect(*login)
             try:
-                if self.run_quick(client, "test -f ~/lindy/training/setup_env.py")[0] != 0:
-                    self.copy_app(client)
-                self.say("Setting up our skills on Lindy (downloads; can take many minutes)...")
+                # A setup left running (e.g. the window was closed) would fight this one over the same venv.
+                self.run_quick(client, "pkill -f '[s]etup_env.py robot'; pkill -f '[r]obot-venv/bin/python -m pip'; sleep 1")
+                self.copy_app(client)  # the newest setup_env.py
+                status, text = self.run_quick(client, "python3 -m pip cache purge")
+                self.say("Emptied pip's download cache on Lindy (%s)." % (text.splitlines()[-1] if text else "done"))
+                self.say("Setting up our skills on Lindy (downloads; a few minutes)...")
                 chan = client.get_transport().open_session()
                 chan.get_pty()
-                chan.exec_command("cd ~/lindy && python3 -u training/setup_env.py robot 2>&1")
+                chan.exec_command("cd ~/lindy && PIP_PROGRESS_BAR=off python3 -u training/setup_env.py robot 2>&1")
                 while True:
                     data = chan.recv(4096)
                     if not data:
                         break
-                    self.say(data.decode(errors="replace").replace("\r", "").rstrip("\n"))
+                    text = ANSI.sub("", data.decode(errors="replace")).replace("\r", "")
+                    self.say(text.rstrip("\n"))
                 status = chan.recv_exit_status()
                 self.say("Skills set up on Lindy." if status == 0 else
                          "Setup stopped with an error (exit %d): see above." % status)
