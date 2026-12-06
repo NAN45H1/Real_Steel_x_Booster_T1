@@ -37,6 +37,7 @@ SIM_PACKAGES = ["numpy", "mujoco==3.3.7", "scipy", "pyyaml", "onnxruntime",  # b
                 "stable-baselines3==2.9.2", "gymnasium==1.4.0"]               # MuJoCo training (lindy_mj_train.py)
 WARP_VENV = EXTERNAL / "warp-venv"
 TORCH_WARP = ["torch==2.9.1", "--index-url", "https://download.pytorch.org/whl/cu126"]   # CUDA 12.6: GTX 16xx and up
+TORCH_WARP_BLACKWELL = ["torch==2.9.1", "--index-url", "https://download.pytorch.org/whl/cu128"]   # RTX 50xx (sm_120)
 WARP_PACKAGES = ["mujoco-warp==4.1.0", "warp-lang==1.20.0", "numpy", "scipy", "pyyaml",
                  "onnxruntime", "gymnasium==1.4.0"]
 NO_RT_CORES =re.compile(r"\b(A100|A800|A30|H100|H800|H200|GH200|B100|B200|B300|V100|P100)\b")
@@ -229,8 +230,11 @@ def setup_warp():
     booster("booster_deploy")
     say("Python environment for GPU training: " + str(WARP_VENV))
     py = make_venv(WARP_VENV)
-    if not (installed_version(py, "torch") or "").startswith(TORCH_WARP[0].split("==")[1]):
-        pip(py, *TORCH_WARP)
+    cap = subprocess.run([smi, "--query-gpu=compute_cap", "--format=csv,noheader"], capture_output=True, text=True).stdout
+    blackwell = any(c.strip() and float(c) >= 12.0 for c in cap.splitlines())
+    torch_pkgs = TORCH_WARP_BLACKWELL if blackwell else TORCH_WARP
+    if not (installed_version(py, "torch") or "").startswith(torch_pkgs[0].split("==")[1]):
+        pip(py, *torch_pkgs)
     pip(py, *WARP_PACKAGES)
     if not installed_version(py, "booster_assets"):
         pip(py, "-e", assets)
