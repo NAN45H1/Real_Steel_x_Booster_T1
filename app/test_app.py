@@ -260,8 +260,11 @@ class CollectTest(unittest.TestCase):
 
 class CommandTest(unittest.TestCase):
     def test_commands(self):
-        argv, _, answers = runs.command("motion", "/p/boxing", 5, sim=False)
+        argv, _, answers = runs.command("motion", "/p/boxing", 5, sim=False, firmware="1.8.1.2-release")
         self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_deploy.py"), "/p/boxing", "--seconds", "5"])
+        for old in ("v1.6.2.2", "1.7.1", None, "unknown"):  # booster_deploy needs 1.7.2: Booster's SDK instead
+            argv, _, _ = runs.command("motion", "/p/boxing", 5, sim=False, firmware=old)
+            self.assertEqual(argv[1], str(runs.TRAINING / "lindy_sdk_deploy.py"), old)
         self.assertIn("robot-venv", argv[0])  # the venv python itself: Ctrl-C reaches booster_deploy directly
         self.assertEqual(answers, ["yes"])
         argv, _, _ = runs.command("live", "/p/general", None, sim=True)

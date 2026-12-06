@@ -258,6 +258,8 @@ def setup_robot():
     if installed_version(py, "torch") != cpu_torch:
         pip(py, *TORCH_CPU)
     pip(py, "-r", deploy / "requirements.txt")  # torch is already there, so pip keeps the CPU one
+    # Booster's SDK, for lindy_sdk_deploy.py (firmware older than 1.7.2). A --user install outside the venv isn't seen.
+    pip(py, "booster_robotics_sdk_python==1.6.5")
     say("Done. Before each run, load Booster's ROS 2 interface:\n"
         "     source /opt/booster/BoosterRos2Interface/install/setup.bash\n"
         "     python3 training/lindy_deploy.py --seconds 5\n"

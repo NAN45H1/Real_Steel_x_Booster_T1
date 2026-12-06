@@ -47,7 +47,15 @@ def _venv_python(name):
     return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
-def command(kind, policy, seconds, sim):
+def old_firmware(version):
+    """True if Lindy's firmware is older than 1.7.2 (or unknown): booster_deploy needs 1.7.2, so use the SDK deploy."""
+    try:
+        return tuple(int(x) for x in str(version).replace("v", "").split("-")[0].split(".")[:3]) < (1, 7, 2)
+    except ValueError:
+        return True
+
+
+def command(kind, policy, seconds, sim, firmware=None):
     """(argv, cwd, answers) for a run. answers go to the program's prompts, in order, at start."""
     if kind not in KINDS:
         raise ValueError("unknown run %r" % kind)
@@ -55,7 +63,8 @@ def command(kind, policy, seconds, sim):
     if kind == "motion":
         if sim:
             raise ValueError("in the simulator, motions play inside the app")
-        argv = [str(_venv_python("robot-venv")), str(TRAINING / "lindy_deploy.py")] + ([policy] if policy else []) + secs
+        script = "lindy_sdk_deploy.py" if old_firmware(firmware) else "lindy_deploy.py"
+        argv = [str(_venv_python("robot-venv")), str(TRAINING / script)] + ([policy] if policy else []) + secs
         return argv, REPO, ["yes"]
     if kind == "live":
         if not policy:

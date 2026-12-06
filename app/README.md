@@ -65,8 +65,10 @@ How our programs run from the phone:
    If the remote doesn't reach the program, the page's **x** and **r** buttons are the same keys typed in its
    terminal (the app runs it in one on Lindy). **Send Enter** answers the program's other prompts (live follow's
    calibration).
-   On firmware 1.6.2 neither works: booster_deploy needs `booster_rpc_service` (firmware 1.7.2 or newer) to
-   switch modes, and Lindy's joystick service failed (`Package 'joy' not found`), so the remote's topic was gone.
+   On firmware older than 1.7.2, booster_deploy can't run (it needs `booster_rpc_service`), so Play motion runs
+   `training/lindy_sdk_deploy.py` instead: the same policies through Booster's public SDK. There the remote is
+   not read; use the page's **x** and **r**. First test on a new firmware, from a terminal on Lindy:
+   `python3 training/lindy_sdk_deploy.py --hold-only 5` (Custom mode, prepare pose, back; no policy).
 4. **Stop program** is Ctrl-C: the program hands Lindy back its own way (Walking). **STOP** is Damping at once.
 
 While a program runs, the app sends Lindy nothing but STOP: the program has the robot, with all its own checks
@@ -82,14 +84,12 @@ pip install paramiko==5.1.0 bleak==1.1.1
 python app/lindy_launcher.py              # Windows: or double-click app/start_lindy_launcher.cmd
 ```
 
-1. **Find Lindy**: **Search Bluetooth** lists the Booster robots nearby; pick Lindy.
-2. **Lindy's Wi-Fi**: **Show networks Lindy sees**, pick one, type its password, **Connect Lindy to this
-   network** (the Bluetooth join below). It fills in Lindy's new address and says if this laptop is on
-   another network.
-3. **Control Lindy**: **Start and control** logs in, copies the app and installs Booster's SDK the first time,
+1. **Lindy on Wi-Fi** (Bluetooth, laptop next to Lindy): **Networks Lindy sees**, pick one, type its password,
+   **Put Lindy on this Wi-Fi**. It fills in Lindy's new address and says if this laptop is on another network.
+2. **Our app on Lindy** (SSH): **Start app** logs in, copies the app and installs Booster's SDK the first time,
    starts `~/lindy/app/lindy_app.py` with the code and opens its page. **Stop app** or closing the window stops
-   it. **Find on Wi-Fi** looks for Lindy if its address changed; **Copy new version to Lindy** sends this
-   checkout's committed `app/` and `training/`.
+   it. **Find Lindy** looks for it if its address changed; **Copy new version to Lindy** sends this checkout's
+   committed `app/` and `training/`; **Set up skills (once)** runs `training/setup_env.py robot` on Lindy.
 
 If every joint reads 0 on the page, Lindy's emergency stop is pressed.
 
