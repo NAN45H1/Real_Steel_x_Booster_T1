@@ -150,7 +150,11 @@ def cmd_train(args):
         ac.load_state_dict(s["model"])
         opt.load_state_dict(s["optimizer"])
         it, env_steps, lr = s["iteration"], s["env_steps"], s["lr"]
-        env.bin_failed.copy_(s["bin_failed"].to(dev))
+        if s["bin_failed"].shape == env.bin_failed.shape:
+            env.bin_failed.copy_(s["bin_failed"].to(dev))
+        else:   # the motion library changed (clips added): failure statistics start over
+            print("motion library changed (%d -> %d bins): adaptive sampling starts over"
+                  % (len(s["bin_failed"]), len(env.bin_failed)))
         print("Resuming from %s" % ckpt)
     n, T = args.envs, STEPS_PER_ENV
     buf = {k: torch.zeros((T, n) + s, device=dev) for k, s in

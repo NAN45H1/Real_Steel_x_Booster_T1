@@ -30,7 +30,8 @@ SMPLX_BONES = {"spine": 6, "neck": 12,
                "rightUpLeg": 2, "rightLeg": 5, "rightFoot": 8, "rightToe": 11}
 SKIP = ("crawl", "fall", "lie", "lying", "sit", "kneel", "floor", "ground", "stairs", "climb", "jumping_jack_floor")
 JITTER = 0.012      # m: median frame-to-frame change of acceleration (at 50 fps) above this = noisy markers
-SLIDE = 0.03        # m/s: median foot speed while it should be planted (lowest 30% of foot heights)
+SLIDE = 0.06        # m/s: median foot speed while it should be planted (within PLANTED of its lowest)
+PLANTED = 0.02      # m
 
 
 def smplx_joints(npz, model_dir, device="cpu"):
@@ -71,7 +72,7 @@ def quality(pos):
     for s in ("left", "right"):
         f = pos[s + "Foot"] / 100.0
         speed = np.linalg.norm(np.diff(f[:, [0, 2]], axis=0), axis=1) * rt.FPS
-        planted = f[1:, 1] < np.percentile(f[:, 1], 30)
+        planted = f[1:, 1] < f[:, 1].min() + PLANTED
         if planted.any() and np.median(speed[planted]) > SLIDE:
             return "%s foot slides %.2f m/s" % (s, np.median(speed[planted]))
     return ""
