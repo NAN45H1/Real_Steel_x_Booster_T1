@@ -63,9 +63,10 @@ def command(kind, policy, seconds, sim, firmware=None):
     if kind == "motion":
         if sim:
             raise ValueError("in the simulator, motions play inside the app")
-        script = "lindy_sdk_deploy.py" if old_firmware(firmware) else "lindy_deploy.py"
-        argv = [str(_venv_python("robot-venv")), str(TRAINING / script)] + ([policy] if policy else []) + secs
-        return argv, REPO, ["yes"]
+        argv = [str(_venv_python("robot-venv"))] + ([policy] if policy else []) + secs
+        if old_firmware(firmware):  # one press: the safety box is the yes, and no x / r keys
+            return argv[:1] + [str(TRAINING / "lindy_sdk_deploy.py")] + argv[1:] + ["--go"], REPO, []
+        return argv[:1] + [str(TRAINING / "lindy_deploy.py")] + argv[1:], REPO, ["yes"]
     if kind == "live":
         if not policy:
             raise ValueError("live follow needs a general policy")

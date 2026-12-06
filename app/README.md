@@ -66,8 +66,9 @@ How our programs run from the phone:
    terminal (the app runs it in one on Lindy). **Send Enter** answers the program's other prompts (live follow's
    calibration).
    On firmware older than 1.7.2, booster_deploy can't run (it needs `booster_rpc_service`), so Play motion runs
-   `training/lindy_sdk_deploy.py` instead: the same policies through Booster's public SDK. There the remote is
-   not read; use the page's **x** and **r**. First test on a new firmware, from a terminal on Lindy:
+   `training/lindy_sdk_deploy.py --go` instead: the same policies through Booster's public SDK, and one press:
+   the safety box is the yes, then Custom mode, the prepare pose, 1 s still, the policy, back to Walking. No
+   keys. First test on a new firmware, from a terminal on Lindy:
    `python3 training/lindy_sdk_deploy.py --hold-only 5` (Custom mode, prepare pose, back; no policy).
 4. **Stop program** is Ctrl-C: the program hands Lindy back its own way (Walking). **STOP** is Damping at once.
 

@@ -262,11 +262,13 @@ class CommandTest(unittest.TestCase):
     def test_commands(self):
         argv, _, answers = runs.command("motion", "/p/boxing", 5, sim=False, firmware="1.8.1.2-release")
         self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_deploy.py"), "/p/boxing", "--seconds", "5"])
-        for old in ("v1.6.2.2", "1.7.1", None, "unknown"):  # booster_deploy needs 1.7.2: Booster's SDK instead
-            argv, _, _ = runs.command("motion", "/p/boxing", 5, sim=False, firmware=old)
-            self.assertEqual(argv[1], str(runs.TRAINING / "lindy_sdk_deploy.py"), old)
-        self.assertIn("robot-venv", argv[0])  # the venv python itself: Ctrl-C reaches booster_deploy directly
         self.assertEqual(answers, ["yes"])
+        for old in ("v1.6.2.2", "1.7.1", None, "unknown"):  # booster_deploy needs 1.7.2: Booster's SDK instead
+            argv, _, answers = runs.command("motion", "/p/boxing", 5, sim=False, firmware=old)
+            self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_sdk_deploy.py"), "/p/boxing", "--seconds", "5",
+                                        "--go"], old)
+            self.assertEqual(answers, [])  # one press: no yes, x or r
+        self.assertIn("robot-venv", argv[0])  # the venv python itself: Ctrl-C reaches booster_deploy directly
         argv, _, _ = runs.command("live", "/p/general", None, sim=True)
         self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live.py"), "/p/general", "--sim"])
         argv, _, answers = runs.command("arms", None, None, sim=False)
@@ -280,20 +282,21 @@ class RunTest(unittest.TestCase):
     def test_single_keys_reach_a_program_reading_its_terminal(self):
         # booster_deploy's keyboard: only when stdin is a tty, cbreak mode, one key at a time (x, then r)
         script = textwrap.dedent("""
-            import select, sys, tty
+            import os, select, sys, tty
             print("tty", sys.stdin.isatty(), flush=True)
             print("got", input(), flush=True)
-            tty.setcbreak(sys.stdin.fileno())
+            tty.setcbreak(sys.stdin.fileno())  # TCSAFLUSH: keys sent before this are dropped
+            print("ready", flush=True)
             keys = ""
             while len(keys.split()) < 2:
                 if not select.select([sys.stdin], [], [], 5)[0]:
                     break
-                keys += sys.stdin.read(1)
+                keys += os.read(sys.stdin.fileno(), 1).decode()  # unbuffered: select() sees the rest
             print("keys", keys.split(), flush=True)
         """)
         r = runs.Run("motion", [sys.executable, "-c", script], HERE, ["yes"], logs=Path(tempfile.mkdtemp()))
         deadline = time.monotonic() + 5
-        while "got yes" not in r.state()["output"] and time.monotonic() < deadline:
+        while "\nready\n" not in r.state()["output"] and time.monotonic() < deadline:
             time.sleep(0.05)
         r.send("x")
         r.send("r")
