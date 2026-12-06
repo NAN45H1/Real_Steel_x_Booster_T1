@@ -79,8 +79,49 @@ def mjcf_path():
     return LINDY
 
 
+STOCK_URDF = T1_DIR / "T1_23dof.urdf"
+LINDY_URDF = T1_DIR / "T1_23dof_lindy.urdf"   # for Isaac Lab (isaac_check.py)
+
+
+def build_urdf():
+    """Booster's T1_23dof.urdf with the same hands, as URDF text. Isaac Lab's motion files name 24 bodies, so instead
+    of a new link the elbow_yaw_link itself becomes the wrist + hand (same mass, centre of mass, inertia and box as
+    the MuJoCo model's hand body, which hangs rigidly from it)."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(STOCK_URDF).getroot()
+    h = HANDS
+    a, b, c = h["thickness"], h["length"], h["width"]
+    for side in HAND_SIDES:
+        sign = 1.0 if side == "left" else -1.0
+        link = root.find("link[@name='%s_elbow_yaw_link']" % side)
+        for tag in ("inertial", "visual", "collision"):
+            for e in link.findall(tag):
+                link.remove(e)
+        m = h["mass"][side]
+        y0 = sign * h["mount"]
+        inertial = ET.SubElement(link, "inertial")
+        ET.SubElement(inertial, "origin", xyz="0 %g 0" % (y0 + sign * h["com"]), rpy="0 0 0")
+        ET.SubElement(inertial, "mass", value="%g" % m)
+        ET.SubElement(inertial, "inertia", ixx="%g" % (m / 12 * (b * b + c * c)), ixy="0", ixz="0",
+                      iyy="%g" % (m / 12 * (a * a + c * c)), iyz="0", izz="%g" % (m / 12 * (a * a + b * b)))
+        for tag in ("visual", "collision"):
+            e = ET.SubElement(link, tag)
+            ET.SubElement(e, "origin", xyz="0 %g 0" % (y0 + sign * b / 2), rpy="0 0 0")
+            ET.SubElement(ET.SubElement(e, "geometry"), "box", size="%g %g %g" % (a, b, c))
+    return ET.tostring(root, encoding="unicode")
+
+
+def urdf_path():
+    """Lindy's URDF, written (or rewritten when this file's numbers changed) on first use."""
+    text = build_urdf()
+    if not LINDY_URDF.exists() or LINDY_URDF.read_text() != text:
+        LINDY_URDF.write_text(text)
+    return LINDY_URDF
+
+
 def main():
     import mujoco
+    print("Wrote %s" % urdf_path())
     path = mjcf_path()
     stock, lindy = (mujoco.MjModel.from_xml_path(str(p)) for p in (STOCK, path))
     print("Wrote %s" % path)
