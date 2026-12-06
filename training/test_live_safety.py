@@ -46,6 +46,12 @@ class Stops(unittest.TestCase):
     def test_leaning_with_the_target_is_not_falling(self):
         self.assertIsNone(ls.problem(self.q(pitch=0.4, yaw=1.0), 0.0, self.q(pitch=0.4, yaw=-0.5)))
 
+    def test_bending_less_than_the_target_is_not_falling(self):
+        self.assertIsNone(ls.problem(self.q(pitch=0.6), 0.0, self.q(pitch=1.3)))
+
+    def test_leaning_sideways_under_a_forward_bend_is_falling(self):
+        self.assertIn("off the target", ls.problem(self.q(roll=0.6), 0.0, self.q(pitch=1.3)))
+
     def test_suit_lost(self):
         self.assertIn("suit", ls.problem(self.q(), 0.3))
 

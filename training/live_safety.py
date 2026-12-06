@@ -30,6 +30,8 @@ TORQUE_FRACTION = 1.0    # 1.0 = no cap. Booster's motor command has no torque l
 TILT_LIMIT = 0.6         # rad of trunk roll or pitch, as lindy_deploy.py (the robot's own check uses this too)
 OFF_TARGET_LIMIT = 0.7   # rad between Lindy's trunk up-axis and the target's. Booster's own dance policy leans ~29 deg off
                          # its target and recovers; 40 deg still stops a real fall in MuJoCo before the trunk is low
+OWN_TILT_MIN = 0.5       # rad: ... unless the trunk is this near upright, or leans the target's way (SAME_WAY), only
+SAME_WAY = 0.5           # less far: then it is following carefully, not falling
 STREAM_TIMEOUT = 0.25    # s without a suit frame, as live_suit.py
 
 
@@ -87,11 +89,24 @@ def up_axis(quat_wxyz):
     return np.array([c * up[0] + s * up[1], -s * up[0] + c * up[1], up[2]])
 
 
+def _short_of(up, target_up):
+    """True if the trunk leans the same way as the target, only less: careful, not falling. A deep human bend
+    (walk3: 74 deg) that Lindy follows only part way is that (2026-12-06)."""
+    own = math.acos(max(-1.0, min(1.0, float(up[2]))))
+    want = math.acos(max(-1.0, min(1.0, float(target_up[2]))))
+    if own < OWN_TILT_MIN:
+        return True                                   # nearly upright: not falling, whatever the target does
+    if own >= want:
+        return False
+    a, b = up[:2] / np.linalg.norm(up[:2]), target_up[:2] / np.linalg.norm(target_up[:2])
+    return float(a @ b) > math.cos(SAME_WAY)
+
+
 def problem(quat_wxyz, stream_age, target_quat_wxyz=None):
     """Why following must stop now, or None."""
     if target_quat_wxyz is not None:
         off = math.acos(max(-1.0, min(1.0, float(up_axis(quat_wxyz) @ up_axis(target_quat_wxyz)))))
-        if off > OFF_TARGET_LIMIT:
+        if off > OFF_TARGET_LIMIT and not _short_of(up_axis(quat_wxyz), up_axis(target_quat_wxyz)):
             return "trunk %.0f deg off the target (falling)" % math.degrees(off)
     roll, pitch = tilt(quat_wxyz)
     if target_quat_wxyz is None and (abs(roll) > TILT_LIMIT or abs(pitch) > TILT_LIMIT):  # no target to compare
