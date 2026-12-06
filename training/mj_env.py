@@ -57,10 +57,13 @@ OBS_NOISE = {"ori": 0.05, "ang_vel": 0.2, "joint_pos": 0.01, "joint_vel": 0.5}
 CMD_NOISE = {"joint_pos": 0.02, "joint_vel": 1.5}
 CMD_LAG_FRAMES = (0, 5)   # GPU training: the policy sees the target 0-5 frames (0-100 ms) late, per episode, as the
                           # suit stream will be; rewards still use the current frame (2026-12-06)
+# joint_pos (GPU training only, 2026-12-06): BeyondMimic's terms track where the body parts are, not the joint
+# angles, yet the exams (lindy_follow, MAX_JOINT_ERROR) and the live robot judge joint angles. Mean squared joint
+# error with std 0.3 rad: at the 0.20 rad pass mark it still pays 0.64, so it keeps pulling toward exact.
 REWARD_STD = {"anchor_pos": 0.3, "anchor_ori": 0.4, "body_pos": 0.3, "body_ori": 0.4, "body_lin_vel": 1.0,
-              "body_ang_vel": 3.14}
+              "body_ang_vel": 3.14, "joint_pos": 0.3}
 REWARD_WEIGHT = {"anchor_pos": 0.5, "anchor_ori": 0.5, "body_pos": 1.0, "body_ori": 1.0, "body_lin_vel": 1.0,
-                 "body_ang_vel": 1.0, "action_rate": -0.1, "joint_limit": -10.0}
+                 "body_ang_vel": 1.0, "joint_pos": 1.0, "action_rate": -0.1, "joint_limit": -10.0}
 ANCHOR_Z_LIMIT = 0.25
 ANCHOR_ORI_LIMIT = 0.8
 EE_Z_LIMIT = 0.25
