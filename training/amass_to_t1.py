@@ -119,7 +119,7 @@ def main(argv=None):
     robot = rt.T1()
     kept_all = dropped = 0
     for f in files:
-        name = "amass_" + "_".join(f.relative_to(src).with_suffix("").parts).replace(" ", "")
+        name = "amass_" + "_".join((src.parent.name, src.name) + f.relative_to(src).with_suffix("").parts).replace(" ", "")
         try:
             kept, total, why = convert(f, args.model, args.out, robot, name)
         except Exception as e:   # one bad clip must not stop the batch
