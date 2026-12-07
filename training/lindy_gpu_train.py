@@ -145,7 +145,7 @@ def cmd_train(args):
     opt = torch.optim.Adam(ac.parameters(), lr=LR)
     it, env_steps, lr = 0, 0, LR
     if args.resume:
-        ckpt = latest_checkpoint(run)
+        ckpt = Path(args.start_from) if args.start_from else latest_checkpoint(run)
         s = torch.load(ckpt, map_location=dev)
         ac.load_state_dict(s["model"])
         opt.load_state_dict(s["optimizer"])
@@ -225,10 +225,10 @@ def cmd_train(args):
                         kl = torch.sum(torch.log(d.stddev / old_std) + (old_std ** 2 + (old_mu - d.mean) ** 2)
                                        / (2.0 * d.stddev ** 2) - 0.5, -1).mean()
                         kl_mean += float(kl) / (EPOCHS * MINIBATCHES)
-                        if kl > DESIRED_KL * 2.0:
+                        if kl > args.desired_kl * 2.0:
                             lr = max(1e-5, lr / 1.5)
-                        elif 0.0 < kl < DESIRED_KL / 2.0:
-                            lr = min(1e-2, lr * 1.5)
+                        elif 0.0 < kl < args.desired_kl / 2.0:
+                            lr = min(args.max_lr, lr * 1.5)
                         for g in opt.param_groups:
                             g["lr"] = lr
                     ratio = torch.exp(logp - old_logp)
@@ -237,7 +237,7 @@ def cmd_train(args):
                     old_v, rt = flat["val"][idx], flat["ret"][idx]
                     v_clip = old_v + torch.clamp(v - old_v, -CLIP, CLIP)
                     vloss = torch.max((v - rt) ** 2, (v_clip - rt) ** 2).mean()
-                    loss = pg + VALUE_COEF * vloss - ENTROPY * d.entropy().sum(-1).mean()
+                    loss = pg + VALUE_COEF * vloss - args.entropy * d.entropy().sum(-1).mean()
                     opt.zero_grad()
                     loss.backward()
                     torch.nn.utils.clip_grad_norm_(ac.parameters(), MAX_GRAD_NORM)
@@ -317,6 +317,12 @@ def main(argv=None):
     t.add_argument("--resume", action="store_true", help="continue from the newest checkpoint")
     t.add_argument("--focus", default="", help="comma-separated clip name prefixes to practise more (e.g. fight,jumps)")
     t.add_argument("--focus-weight", type=float, default=3.0, help="how much more often --focus clips are picked")
+    # polish: once nothing improves, smaller steps and less exploration from the best checkpoint, e.g.
+    #   --resume --start-from training/logs/mjw/lafan1/model_133750.pt --desired-kl 0.004 --max-lr 1e-4 --entropy 0
+    t.add_argument("--start-from", default="", help="with --resume: this checkpoint instead of the newest")
+    t.add_argument("--desired-kl", type=float, default=DESIRED_KL, help="adaptive learning rate target KL")
+    t.add_argument("--max-lr", type=float, default=1e-2, help="cap on the adaptive learning rate")
+    t.add_argument("--entropy", type=float, default=ENTROPY, help="entropy bonus (exploration)")
     e = sub.add_parser("export", help="export the newest checkpoint for lindy_sim2sim.py and the robot")
     e.add_argument("name")
     args = ap.parse_args(raw)
