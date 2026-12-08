@@ -62,11 +62,37 @@ How our programs run from the phone:
 2. Set "Stop after" (5 s for first runs) and press **Play motion** (or **Follow me live**). The app answers the
    program's `yes` prompt; its output shows on the phone.
 3. On the remote: **X** for Custom mode, then **A** to start, exactly as when the program runs from a terminal.
-   **Send Enter** answers the program's other prompts (live follow's calibration).
+   If the remote doesn't reach the program, the page's **x** and **r** buttons are the same keys typed in its
+   terminal (the app runs it in one on Lindy). **Send Enter** answers the program's other prompts (live follow's
+   calibration).
+   On firmware older than 1.7.2, booster_deploy can't run (it needs `booster_rpc_service`), so Play motion runs
+   `training/lindy_sdk_deploy.py --go` instead: the same policies through Booster's public SDK, and one press:
+   the safety box is the yes, then Custom mode, the prepare pose, 1 s still, the policy, back to Walking. No
+   keys. First test on a new firmware, from a terminal on Lindy:
+   `python3 training/lindy_sdk_deploy.py --hold-only 5` (Custom mode, prepare pose, back; no policy).
 4. **Stop program** is Ctrl-C: the program hands Lindy back its own way (Walking). **STOP** is Damping at once.
 
 While a program runs, the app sends Lindy nothing but STOP: the program has the robot, with all its own checks
 (approved policy only, tilt or lost state goes to Damping, joint limits).
+
+## Start it from the laptop: the launcher window
+
+`app/lindy_launcher.py` does all of the above from a laptop window, with no terminal, in the order Booster's app
+does: you type the Wi-Fi password and Lindy's SSH password (user `booster`) into it; neither is saved.
+
+```powershell
+pip install paramiko==5.1.0 bleak==1.1.1
+python app/lindy_launcher.py              # Windows: or double-click app/start_lindy_launcher.cmd
+```
+
+1. **Lindy on Wi-Fi** (Bluetooth, laptop next to Lindy): **Networks Lindy sees**, pick one, type its password,
+   **Put Lindy on this Wi-Fi**. It fills in Lindy's new address and says if this laptop is on another network.
+2. **Our app on Lindy** (SSH): **Start app** logs in, copies the app and installs Booster's SDK the first time,
+   starts `~/lindy/app/lindy_app.py` with the code and opens its page. **Stop app** or closing the window stops
+   it. **Find Lindy** looks for it if its address changed; **Copy new version to Lindy** sends this checkout's
+   committed `app/` and `training/`; **Set up skills (once)** runs `training/setup_env.py robot` on Lindy.
+
+If every joint reads 0 on the page, Lindy's emergency stop is pressed.
 
 ## Get Lindy on Wi-Fi over Bluetooth
 

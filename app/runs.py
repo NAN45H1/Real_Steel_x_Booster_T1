@@ -47,7 +47,15 @@ def _venv_python(name):
     return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
-def command(kind, policy, seconds, sim):
+def old_firmware(version):
+    """True if Lindy's firmware is older than 1.7.2 (or unknown): booster_deploy needs 1.7.2, so use the SDK deploy."""
+    try:
+        return tuple(int(x) for x in str(version).replace("v", "").split("-")[0].split(".")[:3]) < (1, 7, 2)
+    except ValueError:
+        return True
+
+
+def command(kind, policy, seconds, sim, firmware=None):
     """(argv, cwd, answers) for a run. answers go to the program's prompts, in order, at start."""
     if kind not in KINDS:
         raise ValueError("unknown run %r" % kind)
@@ -55,8 +63,10 @@ def command(kind, policy, seconds, sim):
     if kind == "motion":
         if sim:
             raise ValueError("in the simulator, motions play inside the app")
-        argv = [str(_venv_python("robot-venv")), str(TRAINING / "lindy_deploy.py")] + ([policy] if policy else []) + secs
-        return argv, REPO, ["yes"]
+        argv = [str(_venv_python("robot-venv"))] + ([policy] if policy else []) + secs
+        if old_firmware(firmware):  # one press: the safety box is the yes, and no x / r keys
+            return argv[:1] + [str(TRAINING / "lindy_sdk_deploy.py")] + argv[1:] + ["--go"], REPO, []
+        return argv[:1] + [str(TRAINING / "lindy_deploy.py")] + argv[1:], REPO, ["yes"]
     if kind == "live":
         if not policy:
             raise ValueError("live follow needs a general policy")
@@ -80,9 +90,18 @@ class Run:
         logs.mkdir(parents=True, exist_ok=True)
         self.log_file = logs / ("%s_%s.log" % (time.strftime("%Y-%m-%d_%H-%M-%S"), kind))
         env = dict(os.environ, PYTHONUNBUFFERED="1")
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
-        self.proc = subprocess.Popen(self.argv, cwd=str(cwd), env=env, stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags)
+        self._tty = None
+        if os.name == "nt":
+            self.proc = subprocess.Popen(self.argv, cwd=str(cwd), env=env, stdin=subprocess.PIPE,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        else:
+            # A terminal, not pipes: booster_deploy reads single keys (x = Custom mode, r = start) only from a tty,
+            # and that is the way in when Lindy's remote doesn't reach the program.
+            import pty
+            self._tty, child = pty.openpty()
+            self.proc = subprocess.Popen(self.argv, cwd=str(cwd), env=env, stdin=child, stdout=child, stderr=child)
+            os.close(child)
         self._append("$ %s\n" % " ".join(self.argv))
         threading.Thread(target=self._read, name="run_output", daemon=True).start()
         for a in answers:
@@ -96,11 +115,20 @@ class Run:
 
     def _read(self):
         while True:
-            chunk = self.proc.stdout.read1(4096)
+            if self._tty is None:
+                chunk = self.proc.stdout.read1(4096)
+            else:
+                try:
+                    chunk = os.read(self._tty, 4096)
+                except OSError:  # EIO: the program has exited and closed the terminal
+                    chunk = b""
             if not chunk:
                 break
-            self._append(chunk.decode("utf-8", "replace"))
+            self._append(chunk.decode("utf-8", "replace").replace("\r\n", "\n"))
         self.proc.wait()
+        if self._tty is not None:
+            os.close(self._tty)
+            self._tty = None
         self._append("\n[exited with code %d]\n" % self.proc.returncode)
 
     @property
@@ -112,9 +140,12 @@ class Run:
         if not self.running:
             return
         try:
-            self.proc.stdin.write((text + "\n").encode())
-            self.proc.stdin.flush()
-        except (BrokenPipeError, OSError):
+            if self._tty is None:
+                self.proc.stdin.write((text + "\n").encode())
+                self.proc.stdin.flush()
+            else:
+                os.write(self._tty, (text + "\n").encode())
+        except (BrokenPipeError, OSError, TypeError, AttributeError):
             pass
 
     def stop(self):

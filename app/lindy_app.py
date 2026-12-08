@@ -166,7 +166,8 @@ class App:
         if not self.sim and not confirmed:
             raise robots.RobotError("tick the safety box first")
         try:
-            argv, cwd, answers = runs.command(kind, policy, seconds, self.sim)
+            firmware = None if self.sim else self.robot.state().get("version")
+            argv, cwd, answers = runs.command(kind, policy, seconds, self.sim, firmware)
         except ValueError as e:
             raise robots.RobotError(str(e))
         self.run = runs.Run(kind, argv, cwd, answers)

@@ -258,12 +258,52 @@ class CollectTest(unittest.TestCase):
         self.assertIn("battery 80", text)  # unchanged values are listed once
 
 
+class AutostartTest(unittest.TestCase):
+    """The launcher's 'Start on power-on': its crontab line goes in once and comes out again (fake crontab)."""
+
+    @unittest.skipIf(sys.platform == "win32", "runs Lindy's (Linux) shell commands")
+    def test_on_twice_then_off(self):
+        import os
+        import subprocess
+        sys.modules.setdefault("tkinter", types.SimpleNamespace(messagebox=None, ttk=None))
+        sys.modules.setdefault("tkinter.messagebox", types.SimpleNamespace())
+        sys.modules.setdefault("tkinter.ttk", types.SimpleNamespace())
+        import lindy_launcher as launcher
+        d = Path(tempfile.mkdtemp())
+        tab = d / "tab"
+        tab.write_text("0 3 * * * backup.sh\n")
+        fake = d / "crontab"
+        fake.write_text('#!/bin/bash\nif [ "$1" = "-l" ]; then cat %s; else t=$(cat); printf "%%s\\n" "$t" > %s; fi\n'
+                        % (tab, tab))  # as crontab: reads all of stdin, then installs it
+        fake.chmod(0o755)
+        env = dict(os.environ, PATH="%s:%s" % (d, os.environ["PATH"]))
+        sh = lambda c: subprocess.run(["bash", "-c", c], env=env).returncode  # noqa: E731
+        self.assertNotEqual(sh(launcher.AUTOSTART_IS_ON), 0)
+        sh(launcher.autostart_on_command())
+        sh(launcher.autostart_on_command())
+        self.assertEqual(sh(launcher.AUTOSTART_IS_ON), 0)
+        lines = tab.read_text().splitlines()
+        self.assertEqual(lines[0], "0 3 * * * backup.sh")  # the robot's own lines stay
+        self.assertEqual(sum("@reboot bash ~/lindy/autostart.sh" in x for x in lines), 1)
+        sh(launcher.AUTOSTART_OFF)
+        self.assertEqual(tab.read_text().splitlines(), ["0 3 * * * backup.sh"])
+        script = launcher.autostart_script("246810")
+        self.assertIn("app/lindy_app.py --code 246810", script)
+        self.assertIn(launcher.ROS_SETUP, script)
+        self.assertIn("--no-code", launcher.autostart_script(""))
+
+
 class CommandTest(unittest.TestCase):
     def test_commands(self):
-        argv, _, answers = runs.command("motion", "/p/boxing", 5, sim=False)
+        argv, _, answers = runs.command("motion", "/p/boxing", 5, sim=False, firmware="1.8.1.2-release")
         self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_deploy.py"), "/p/boxing", "--seconds", "5"])
-        self.assertIn("robot-venv", argv[0])  # the venv python itself: Ctrl-C reaches booster_deploy directly
         self.assertEqual(answers, ["yes"])
+        for old in ("v1.6.2.2", "1.7.1", None, "unknown"):  # booster_deploy needs 1.7.2: Booster's SDK instead
+            argv, _, answers = runs.command("motion", "/p/boxing", 5, sim=False, firmware=old)
+            self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_sdk_deploy.py"), "/p/boxing", "--seconds", "5",
+                                        "--go"], old)
+            self.assertEqual(answers, [])  # one press: no yes, x or r
+        self.assertIn("robot-venv", argv[0])  # the venv python itself: Ctrl-C reaches booster_deploy directly
         argv, _, _ = runs.command("live", "/p/general", None, sim=True)
         self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live.py"), "/p/general", "--sim"])
         argv, _, answers = runs.command("arms", None, None, sim=False)
@@ -273,6 +313,35 @@ class CommandTest(unittest.TestCase):
 
 
 class RunTest(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "programs get a terminal on Lindy (Linux) only")
+    def test_single_keys_reach_a_program_reading_its_terminal(self):
+        # booster_deploy's keyboard: only when stdin is a tty, cbreak mode, one key at a time (x, then r)
+        script = textwrap.dedent("""
+            import os, select, sys, tty
+            print("tty", sys.stdin.isatty(), flush=True)
+            print("got", input(), flush=True)
+            tty.setcbreak(sys.stdin.fileno())  # TCSAFLUSH: keys sent before this are dropped
+            print("ready", flush=True)
+            keys = ""
+            while len(keys.split()) < 2:
+                if not select.select([sys.stdin], [], [], 5)[0]:
+                    break
+                keys += os.read(sys.stdin.fileno(), 1).decode()  # unbuffered: select() sees the rest
+            print("keys", keys.split(), flush=True)
+        """)
+        r = runs.Run("motion", [sys.executable, "-c", script], HERE, ["yes"], logs=Path(tempfile.mkdtemp()))
+        deadline = time.monotonic() + 5
+        while "\nready\n" not in r.state()["output"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        r.send("x")
+        r.send("r")
+        r.proc.wait(5)
+        time.sleep(0.2)
+        out = r.state()["output"]
+        self.assertIn("tty True", out)
+        self.assertIn("keys ['x', 'r']", out)
+        self.assertNotIn("\r\n", out)
+
     def test_answers_prompts_and_stops_with_ctrl_c(self):
         script = textwrap.dedent("""
             import time

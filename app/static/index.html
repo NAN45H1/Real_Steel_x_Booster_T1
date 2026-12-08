@@ -194,9 +194,14 @@ a.button { display: block; text-align: center; text-decoration: none; font: 600 
   <h2 id="run-title">Running</h2>
   <div id="console"></div>
   <div class="row">
+    <button id="run-x">x: Custom mode (remote X)</button>
+    <button id="run-r">r: start (remote A)</button>
+  </div>
+  <div class="row">
     <button id="run-enter">Send Enter</button>
     <button id="run-stop">Stop program</button>
   </div>
+  <p class="hint">x and r are the keys our programs take instead of the remote's X and A, for when the remote doesn't reach them.</p>
 </div>
 
 <details id="status">
@@ -300,7 +305,7 @@ function render(s) {
     $("#run-title").textContent = (run.running ? "Running: " : "Finished: ") + run.kind;
     const c = $("#console"), atEnd = c.scrollTop + c.clientHeight >= c.scrollHeight - 8;
     if (c.textContent !== run.output) { c.textContent = run.output; if (atEnd) c.scrollTop = c.scrollHeight; }
-    $("#run-enter").disabled = $("#run-stop").disabled = !run.running;
+    $("#run-enter").disabled = $("#run-stop").disabled = $("#run-x").disabled = $("#run-r").disabled = !run.running;
   }
 }
 
@@ -363,6 +368,8 @@ function startRun(kind, policy) {
   cmd("/api/run/start", { kind, policy, seconds, confirmed: $("#safe").checked }, kind === "motion" && state && state.sim ? "Playing in the simulator." : "Started.");
 }
 $("#run-enter").onclick = () => cmd("/api/run/send", { text: "" });
+$("#run-x").onclick = () => cmd("/api/run/send", { text: "x" }, "Sent x: Custom mode, Lindy moves to the start pose.");
+$("#run-r").onclick = () => cmd("/api/run/send", { text: "r" }, "Sent r: the motion starts.");
 $("#run-stop").onclick = () => cmd("/api/run/stop", {}, "Stopping (Ctrl-C).");
 for (const b of document.querySelectorAll("[data-a]")) b.onclick = () => action(b.dataset.a, b.textContent);
 

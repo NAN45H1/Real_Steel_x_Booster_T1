@@ -162,7 +162,7 @@ def _confirm(name, seconds):
     print("Policy : %s" % name)
     print("Plays  : %s" % ("the first %.1f s of the motion" % seconds if seconds else "the whole motion"))
     print("Lindy's whole body will move. Lindy must be in the gantry with its feet on the ground, standing")
-    print("(Prepare mode), Booster firmware 1.7.2 or newer, remote in hand, nobody within reach.")
+    print("(Prepare mode), Booster firmware 1.7.2 or newer (older: lindy_sdk_deploy.py), remote in hand, nobody within reach.")
     print("Type 'yes' to continue: ", end="", flush=True)
     if input().strip().lower() != "yes":
         raise SystemExit("cancelled")
@@ -205,7 +205,7 @@ def main(argv=None):
     if portal.stop_reason:
         print("stopped: %s (Lindy is in Damping mode)" % portal.stop_reason)
         return 1
-    print("done (Lindy is back in Walking mode)")
+    print("done (booster_deploy asked for Walking mode; if it logged that the switch failed, check Lindy's mode)")
     return 0
 
 
