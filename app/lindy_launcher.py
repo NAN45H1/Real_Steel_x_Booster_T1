@@ -6,6 +6,7 @@
 2. Wi-Fi: lists the networks Lindy sees; pick one, type its password, and Lindy joins it (Booster's own
    Bluetooth protocol, lindy_ble.py). The window also checks this laptop is on that network.
 3. Control: logs in to Lindy (SSH), starts our app there and opens its page; Stop app / closing the window stops it.
+   "Start on power-on" (once) makes Lindy start our app by itself at every boot; press it again to turn that off.
 
 You type the Wi-Fi password and Lindy's SSH password into the window; neither is saved. The network name,
 Lindy's address, login and app code are remembered in app/lindy_launcher.json.
@@ -33,6 +34,28 @@ SETTINGS = HERE / "lindy_launcher.json"
 ROS_SETUP = "/opt/booster/BoosterRos2Interface/install/setup.bash"
 DEFAULTS = {"ssid": "Dm", "ip": "172.20.10.3", "user": "booster", "code": "123456", "robot": ""}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+AUTOSTART_DELAY = 30  # s after boot: Booster's own services come up first
+AUTOSTART_TAG = "# lindy app autostart"
+
+
+def autostart_script(code):
+    """~/lindy/autostart.sh: wait for Booster's services, then our app, its output in app/logs/autostart.log."""
+    return ("#!/bin/bash\n"
+            "sleep %d\n"
+            "cd ~/lindy && mkdir -p app/logs\n"
+            "source %s\n"
+            "exec python3 -u app/lindy_app.py %s >> app/logs/autostart.log 2>&1\n"
+            % (AUTOSTART_DELAY, ROS_SETUP, "--code %s" % code if code else "--no-code"))
+
+
+def autostart_on_command():
+    """Shell command: add the @reboot line to the user's crontab (once)."""
+    line = "@reboot bash ~/lindy/autostart.sh %s" % AUTOSTART_TAG
+    return "(crontab -l 2>/dev/null | grep -v '%s'; echo '%s') | crontab -" % (AUTOSTART_TAG, line)
+
+
+AUTOSTART_OFF = "crontab -l 2>/dev/null | grep -v '%s' | crontab -" % AUTOSTART_TAG
+AUTOSTART_IS_ON = "crontab -l 2>/dev/null | grep -q '%s'" % AUTOSTART_TAG
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # terminal colour / redraw codes, shown as junk in the window
 
 
@@ -132,7 +155,8 @@ class Launcher:
         self.open_btn = ttk.Button(row, text="Open app", command=self.open_page)
         self.update_btn = ttk.Button(row, text="Copy new version to Lindy", command=self.update)
         self.skills_btn = ttk.Button(row, text="Set up skills (once)", command=self.setup_skills)
-        for b in (self.start_btn, self.stop_btn, self.open_btn, self.update_btn, self.skills_btn):
+        self.boot_btn = ttk.Button(row, text="Start on power-on (on / off)", command=self.autostart)
+        for b in (self.start_btn, self.stop_btn, self.open_btn, self.update_btn, self.skills_btn, self.boot_btn):
             b.pack(side="left", padx=3)
         ttk.Label(app, text="Before driving: emergency stop released, Lindy in the gantry, remote in hand.",
                   foreground="#a40").grid(row=5, column=0, columnspan=3, sticky="w", **pad)
@@ -412,6 +436,35 @@ class Launcher:
             finally:
                 client.close()
         self.background(work, self.skills_btn, self.start_btn)
+
+    def autostart(self):
+        """Turn 'our app starts by itself when Lindy boots' on, or off if it is on (a line in Lindy's crontab)."""
+        self.save()
+        code, login = self.code.get().strip(), self.login()
+
+        def work():
+            client = self.connect(*login)
+            try:
+                if self.run_quick(client, "command -v crontab")[0] != 0:
+                    return self.say("Lindy has no crontab, so the app can't start by itself there.")
+                if self.run_quick(client, AUTOSTART_IS_ON)[0] == 0:
+                    status, text = self.run_quick(client, AUTOSTART_OFF)
+                    return self.say("Start on power-on is OFF: start the app from here again." if status == 0 else
+                                    "Turning it off failed: %s" % text)
+                self.copy_app(client)
+                sftp = client.open_sftp()
+                with sftp.open("lindy/autostart.sh", "w") as f:
+                    f.write(autostart_script(code))
+                sftp.chmod("lindy/autostart.sh", 0o755)
+                sftp.close()
+                status, text = self.run_quick(client, autostart_on_command())
+                if status != 0:
+                    return self.say("Turning it on failed: %s" % text)
+                self.say("Start on power-on is ON. From now on: turn Lindy on, wait about a minute, open "
+                         "http://%s:8080 (code %s). Press the button again to turn it off." % (login[0], code or "none"))
+            finally:
+                client.close()
+        self.background(work, self.boot_btn)
 
     def close(self):
         if self.chan is not None:

@@ -214,7 +214,7 @@ class _State:
         self.imu_state = _Imu(rpy, gyro)
 
 
-def run(policy=None, seconds=None, keys="yes\nx\nr\n", hold_only=None, refuse=(), push_at=None):
+def run(policy=None, seconds=None, keys="yes\nx\nr\n", hold_only=None, refuse=(), push_at=None, go=False):
     """(exit code, fake sdk, world, output lines)."""
     import lindy_deploy as dep
     pol = mot = None
@@ -224,7 +224,7 @@ def run(policy=None, seconds=None, keys="yes\nx\nr\n", hold_only=None, refuse=()
     fake = FakeSdk(refuse)
     fake.world = World(cfg, push_at)
     argv = ([str(policy)] if policy else []) + (["--seconds", str(seconds)] if seconds else []) \
-        + (["--hold-only", str(hold_only)] if hold_only else [])
+        + (["--hold-only", str(hold_only)] if hold_only else []) + (["--go"] if go else [])
     out = io.StringIO()
     real = sys.stdout
     sys.stdout = Tee(real, out)
@@ -259,6 +259,12 @@ class SdkDeployInMujoco(unittest.TestCase):
         self.assertLess(world.max_tilt, 0.5)
         self.assertIn("done (Lindy is in Walking mode)", out)
         self.assertRegex(out, r"followed the motion to 0\.[01]\d\d rad")
+
+    def test_go_needs_no_keys(self):
+        code, fake, world, out = run(BOXING, seconds=2, keys="", go=True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(fake.modes, ["Custom", "Walking"])
+        self.assertLess(world.max_tilt, 0.5)
 
     def test_hold_only(self):
         code, fake, world, out = run(None, hold_only=1, keys="yes\nx\n")

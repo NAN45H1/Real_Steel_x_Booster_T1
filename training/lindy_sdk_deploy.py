@@ -3,6 +3,7 @@
     python3 training/lindy_sdk_deploy.py --hold-only 5                          # first: Custom mode, prepare pose, 5 s, back
     python3 training/lindy_sdk_deploy.py training/policies/boxing_t1 --seconds 5  # a policy we trained, first 5 s
     python3 training/lindy_sdk_deploy.py --seconds 5                              # Booster's trained T1 dance
+    python3 training/lindy_sdk_deploy.py training/policies/boxing_t1 --seconds 5 --go  # no prompts: the app's Play
 
 Why: booster_deploy (lindy_deploy.py) needs Booster's ROS RPC service and /low_state, which only firmware 1.7.2
 and newer have. This runs the same policy code (booster_deploy's BeyondMimic policy and our LindyPolicy, unchanged),
@@ -37,6 +38,7 @@ SEND_DT = 0.002        # s between LowCmds: the latest command is streamed at 50
 PRIME_SECONDS = 0.5    # hold where Lindy is this long before asking for Custom mode (DDS may drop a lone first message)
 PREPARE_SECONDS = 1.0  # to the prepare pose, as booster_deploy (500 steps of 2 ms)
 FIRST_STATE_WAIT = 5.0
+GO_SETTLE = 1.0       # s on the prepare pose before the policy starts, with --go
 SDK_VERSION = "1.6.5"
 
 
@@ -167,8 +169,8 @@ def sdk_controller_class():
 class Runner:
     """x -> Custom mode and prepare pose; r -> the policy; then hand Lindy back. Watchdog throughout."""
 
-    def __init__(self, lindy, controller, lines, hold_only=None):
-        self.lindy, self.c, self.lines, self.hold_only = lindy, controller, lines, hold_only
+    def __init__(self, lindy, controller, lines, hold_only=None, go=False):
+        self.lindy, self.c, self.lines, self.hold_only, self.go = lindy, controller, lines, hold_only, go
         self.stop = threading.Event()
         self.stop_reason = None
         self.armed = False
@@ -200,6 +202,8 @@ class Runner:
             self.ended_in = "Damping"
 
     def _wait_key(self, key, prompt):
+        if self.go:  # --go: the person already said yes (the app's safety box); one second on the prepare pose
+            return key == "x" or self._sleep(GO_SETTLE)
         print(prompt, flush=True)
         while not self.stop.is_set():
             line = self.lines.readline()
@@ -314,7 +318,7 @@ def warm_up(controller):
     controller.stop()
 
 
-def _confirm(name, seconds, hold_only, lines):
+def _confirm(name, seconds, hold_only, lines, go=False):
     if hold_only is not None:
         print("Test   : Custom mode and the prepare pose for %g s, no policy" % hold_only)
     else:
@@ -322,6 +326,9 @@ def _confirm(name, seconds, hold_only, lines):
         print("Plays  : %s" % ("the first %.1f s of the motion" % seconds if seconds else "the whole motion"))
     print("Lindy's whole body will move. Lindy must be in the gantry with its feet on the ground, standing")
     print("(Prepare mode), nobody within reach, the remote or the app's STOP at hand.")
+    if go:
+        print("--go: no prompts; Custom mode, the prepare pose, then the policy.", flush=True)
+        return
     print("Type 'yes' to continue: ", end="", flush=True)
     if lines.readline().strip().lower() != "yes":
         raise SystemExit("cancelled")
@@ -335,6 +342,8 @@ def main(argv=None, sdk=None, lines=None):
     ap.add_argument("--hold-only", type=float, metavar="SECONDS",
                     help="no policy: Custom mode, prepare pose for SECONDS, then back (the first test on a new firmware)")
     # As app/robots.py: with "" the SDK wants a FASTRTPS_DEFAULT_PROFILES_FILE and creates no DDS participant.
+    ap.add_argument("--go", action="store_true",
+                    help="no prompts (yes, x, r): for the app, whose safety box is the yes")
     ap.add_argument("--net", default="127.0.0.1", help="address for Booster's SDK (default 127.0.0.1, as the app)")
     args = ap.parse_args(argv)
     for v in (args.seconds, args.hold_only):
@@ -365,7 +374,7 @@ def main(argv=None, sdk=None, lines=None):
         policy, motion = dep.approved_policy(args.policy)
         name = str(policy)
     cfg = dep.make_task(policy, motion, args.seconds)
-    _confirm(name, args.seconds, args.hold_only, lines)
+    _confirm(name, args.seconds, args.hold_only, lines, args.go)
 
     lindy = Lindy(sdk, args.net)
     try:
@@ -382,7 +391,7 @@ def main(argv=None, sdk=None, lines=None):
             return 1
         controller = sdk_controller_class()(cfg, lindy)
         warm_up(controller)
-        runner = Runner(lindy, controller, lines, args.hold_only)
+        runner = Runner(lindy, controller, lines, args.hold_only, args.go)
         signal.signal(signal.SIGINT, signal.default_int_handler)
         return runner.run()
     finally:

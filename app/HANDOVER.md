@@ -37,8 +37,8 @@ Also, `joystick_ros2` crash-loops ("Package 'joy' not found"), so the remote's X
 - **Safety:** a watchdog runs from Custom entry to the end. Tilt over 0.6 rad, no state for 0.5 s, or not 23
   joints → stop sending and Damping. Joint targets are clamped to the limits. Only policies with a passing
   `check.json` run.
-- **The app picks it:** Play motion uses it when Lindy's firmware is older than 1.7.2 (`app/runs.py`). The page's
-  **x** / **r** buttons type the keys.
+- **The app picks it:** Play motion uses it when Lindy's firmware is older than 1.7.2 (`app/runs.py`). With `--go`
+  it is one press: tick the safety box, press Play; no yes / x / r (added after this handover).
 - **First test on any new firmware**, in a terminal on Lindy:
   `python3 training/lindy_sdk_deploy.py --hold-only 5` (Custom mode and the prepare pose, no policy).
 - **Tests:** `training/test_sdk_deploy.py` runs a fake SDK that drives the T1 in MuJoCo in real time. All 6 tests
