@@ -69,13 +69,13 @@ def write_check_record(folder, policy, motion, result):
 
 def motion_path_for_deploy(motion):
     """booster_deploy wants the motion path relative to its tasks/beyond_mimic folder."""
-    motion = Path(motion).resolve()
+    motion = Path(motion).resolve()  # both sides resolved: external/ may be a junction or symlink
     try:
-        return os.path.relpath(motion, BEYOND_MIMIC).replace(os.sep, "/")
+        return os.path.relpath(motion, BEYOND_MIMIC.resolve()).replace(os.sep, "/")
     except ValueError:  # Windows: another drive; copy it next to Booster's motions instead
         dest = BEYOND_MIMIC / "robots" / "t1" / "motions" / ("lindy_" + motion.name)
         shutil.copyfile(motion, dest)
-        return os.path.relpath(dest, BEYOND_MIMIC).replace(os.sep, "/")
+        return os.path.relpath(dest.resolve(), BEYOND_MIMIC.resolve()).replace(os.sep, "/")
 
 
 def load_task(policy=None, motion=None, ghost=True):
