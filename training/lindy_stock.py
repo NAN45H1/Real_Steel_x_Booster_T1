@@ -45,7 +45,12 @@ ARMS = {
     "left": {"left": "custom", "right": "stock"},
     "both": {"left": "custom", "right": "custom"},
     "train": {"left": "payload", "right": "payload"},
+    "bias": {"left": "payload", "right": "payload"},   # = train, but the wrist masses sampled as BIAS below
 }
+# ARMS bias (2026-12-09, after "train" plateaued with "both" always the weakest setup): each world draws one setup,
+# mostly the heavy one, and gets the extra kg the custom wrist + hand adds over the stock forearm, +-jitter.
+BIAS = {"extra": {"both": (0.98, 1.26), "left": (0.98, 0.0), "stock": (0.0, 0.0)},   # kg (left, right)
+        "share": {"both": 0.5, "left": 0.25, "stock": 0.25}, "jitter": 0.15}
 STOCK_FOREARM_SCALE = (0.8, 1.2)   # stock forearm mass uncertainty in the hard exam (cables, tape, the strap)
 
 
@@ -104,7 +109,33 @@ def patch(arms):
     elif all(k == "stock" for k in kinds.values()):
         lindy_robot.HAND_MASS_SCALE = STOCK_FOREARM_SCALE
     # mixed stock/custom keeps lindy_robot's (0.8, 1.2) for both bodies
+    if arms == "bias":
+        patch_bias()
     os.environ["LINDY_ARMS"] = arms
+
+
+def patch_bias():
+    """mjw_env draws the payload masses per BIAS instead of U(HAND_MASS_SCALE) on each side (GPU training only)."""
+    import torch
+    sys.path[:0] = [str(REPO / "external" / "booster_deploy")]   # as lindy_gpu_train does, before mj_env imports it
+    import mjw_env
+    orig =mjw_env.WarpTrackingEnv._randomize
+    setups = list(BIAS["share"])
+    share = torch.tensor([BIAS["share"][s] for s in setups])
+    extra = torch.tensor([BIAS["extra"][s] for s in setups])   # (setups, 2) kg
+
+    def randomize(self, ids, k):
+        orig(self, ids, k)
+        pick = torch.multinomial(share.to(self.dev), k, replacement=True, generator=self.gen)
+        j = BIAS["jitter"]
+        s = extra.to(self.dev)[pick] * self._u(1.0 - j, 1.0 + j, (k, 2)) / PAYLOAD["mass"]   # payload mass scale
+        hb = self.hand_bodies
+        mass, inertia = self.mw_mass[ids], self.mw_inertia[ids]
+        mass[:, hb] = self.base_mass[hb] * s
+        inertia[:, hb] = self.base_inertia[hb] * s[:, :, None]
+        self.mw_mass[ids], self.mw_inertia[ids] = mass, inertia
+
+    mjw_env.WarpTrackingEnv._randomize = randomize
 
 
 def venv_for(script):
