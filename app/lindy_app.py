@@ -207,6 +207,7 @@ class App:
 
 def make_handler(app, code):
     page = (HERE / "static" / "index.html").read_bytes()
+    page_v2 = (HERE / "static" / "v2.html").read_bytes()  # the follow-me-first page (new; / stays as it was)
 
     def num(body, key, default=None):
         v = body.get(key, default)
@@ -251,6 +252,8 @@ def make_handler(app, code):
             path = self.path.split("?")[0]
             if path == "/":
                 return self._send(200, page, "text/html; charset=utf-8")
+            if path == "/v2":
+                return self._send(200, page_v2, "text/html; charset=utf-8")
             if not self._authorized():
                 return
             if path == "/api/state":

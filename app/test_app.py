@@ -225,6 +225,12 @@ class ClaudeTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.assertIsInstance(lindy_client.Lindy("http://127.0.0.1:%d" % server.server_port, "").get("/api/policies"), list)
 
+    def test_both_pages(self):
+        from urllib.request import urlopen
+        base = "http://127.0.0.1:%d" % self.server.server_port
+        self.assertIn(b"<html", urlopen(base + "/").read())
+        self.assertIn(b"Follow me", urlopen(base + "/v2").read())
+
     def test_never_for_claude(self):
         self.app.allow_claude(True)
         for path, body in (("/api/claude", {"allowed": True}), ("/api/wifi/connect", {"ssid": "x"})):
@@ -306,6 +312,11 @@ class CommandTest(unittest.TestCase):
         self.assertIn("robot-venv", argv[0])  # the venv python itself: Ctrl-C reaches booster_deploy directly
         argv, _, _ = runs.command("live", "/p/general", None, sim=True)
         self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live.py"), "/p/general", "--sim"])
+        argv, _, answers = runs.command("live", "/p/general", 10, sim=False, firmware="v1.6.2.2")
+        self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live_run.py"), "/p/general", "--seconds", "10", "--go"])
+        self.assertEqual(answers, [])
+        argv, _, answers = runs.command("live", "/p/general", None, sim=False, firmware="1.8.1.2")
+        self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live.py"), "/p/general"])
         argv, _, answers = runs.command("arms", None, None, sim=False)
         self.assertEqual(argv[1:], ["-m", "inspire_hand_ros2.t1_arm_follow", "follow", "--yes"])
         with self.assertRaises(ValueError):
