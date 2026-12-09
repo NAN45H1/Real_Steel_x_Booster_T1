@@ -11,6 +11,7 @@ import textwrap
 import threading
 import time
 import types
+import json
 import unittest
 import zipfile
 from pathlib import Path
@@ -313,7 +314,8 @@ class CommandTest(unittest.TestCase):
         argv, _, _ = runs.command("live", "/p/general", None, sim=True)
         self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live.py"), "/p/general", "--sim"])
         argv, _, answers = runs.command("live", "/p/general", 10, sim=False, firmware="v1.6.2.2")
-        self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live_run.py"), "/p/general", "--seconds", "10", "--go"])
+        self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live_run.py"), "/p/general", "--seconds", "10", "--go",
+                                    "--status", str(runs.LIVE_STATUS)])
         self.assertEqual(answers, [])
         argv, _, answers = runs.command("live", "/p/general", None, sim=False, firmware="1.8.1.2")
         self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live.py"), "/p/general"])
@@ -321,6 +323,31 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(argv[1:], ["-m", "inspire_hand_ros2.t1_arm_follow", "follow", "--yes"])
         with self.assertRaises(ValueError):
             runs.command("live", None, None, sim=False)
+
+
+class SuitCheckTest(unittest.TestCase):
+    def test_counts_frames_and_names_the_actor(self):
+        import socket
+        import suit
+        port = 14977
+        stop = threading.Event()
+
+        def send():
+            out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            packet = json.dumps({"scene": {"actors": [{"name": "Mike", "body": {}}]}}).encode()
+            while not stop.is_set():
+                out.sendto(packet, ("127.0.0.1", port))
+                time.sleep(0.01)
+            out.close()
+        threading.Thread(target=send, daemon=True).start()
+        try:
+            got = suit.check(port, 0.5)
+        finally:
+            stop.set()
+        self.assertGreater(got["frames"], 10)
+        self.assertEqual(got["actors"], ["Mike"])
+        self.assertEqual(got["senders"], ["127.0.0.1"])
+        self.assertEqual(suit.check(port, 0.2)["frames"], 0)
 
 
 class RunTest(unittest.TestCase):

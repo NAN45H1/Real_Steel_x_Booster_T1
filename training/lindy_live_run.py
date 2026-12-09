@@ -16,6 +16,9 @@ Safety is lindy_sdk_deploy.py's Runner (tilt / lost robot state / wrong robot ->
 live_safety.py's filter on every target (joint limits and the 40 rad/s speed limit the policy was trained with). Lindy in the gantry, remote in hand, nobody within reach.
 """
 import argparse
+import json
+import math
+import os
 import signal
 import sys
 import time
@@ -29,13 +32,59 @@ import lindy_run as run
 import lindy_sdk_deploy as sdkdep
 
 COUNTDOWN = 3.0  # s, with --go, before calibrating
+STATUS_EVERY = 10  # policy steps (0.2 s) between --status writes
+
+
+class Status:
+    """What the app's page shows while Lindy follows: suit frame rate and age, Lindy's tilt, how far Lindy's
+    trunk is from the suit's, and how often the speed limit cut a target. Written as JSON, atomically."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.frames = []        # monotonic times of suit frames in the last second
+        self.ages = []          # suit frame age at each policy step since the last write (s)
+        self.clamped = 0        # policy steps where the speed limit changed a target
+        self.steps = 0
+        self.worst_off = 0.0
+
+    def suit_frame(self, now):
+        self.frames = [t for t in self.frames if now - t < 1.0] + [now]
+
+    def step(self, age, roll, pitch, off, clamped, frame, stream_lost):
+        self.ages.append(age)
+        self.clamped += bool(clamped)
+        self.worst_off = max(self.worst_off, off)
+        self.steps += 1
+        if self.steps % STATUS_EVERY and not stream_lost:
+            return
+        import live_safety
+        now = time.monotonic()
+        tilt = max(abs(roll), abs(pitch))
+        warnings = []
+        if tilt > 0.6 * live_safety.TILT_LIMIT:
+            warnings.append("Lindy is leaning %.0f deg (stops at %.0f)" % (math.degrees(tilt),
+                                                                            math.degrees(live_safety.TILT_LIMIT)))
+        if off > 0.6 * live_safety.OFF_TARGET_LIMIT:
+            warnings.append("Lindy's trunk is %.0f deg away from yours" % math.degrees(off))
+        if max(self.ages) > 0.1:
+            warnings.append("suit frames arriving late (%.0f ms)" % (1000 * max(self.ages)))
+        out = {"time": time.time(), "seconds": frame * run.POLICY_DT, "suit_fps": len([t for t in self.frames
+               if now - t < 1.0]), "suit_age_ms": 1000 * sum(self.ages) / len(self.ages),
+               "suit_age_max_ms": 1000 * max(self.ages), "roll_deg": math.degrees(roll),
+               "pitch_deg": math.degrees(pitch), "off_target_deg": math.degrees(off),
+               "worst_off_target_deg": math.degrees(self.worst_off), "speed_limited_steps": self.clamped,
+               "steps": self.steps, "stream_lost": stream_lost, "warnings": warnings}
+        self.ages = []
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(out))
+        os.replace(tmp, self.path)
 
 
 class LivePolicy(run.MimicPolicy):
     """lindy_run's MimicPolicy with the target taken from the suit, live, instead of a motion file. The same
     observation, action scaling and joint limits; the command is lindy_live.py's (live_suit.py)."""
 
-    def __init__(self, policy_file, port, actor, calibration, seconds=None):
+    def __init__(self, policy_file, port, actor, calibration, seconds=None, status=None):
         import torch
         import live_suit
         self.live_suit = live_suit
@@ -54,6 +103,8 @@ class LivePolicy(run.MimicPolicy):
         self.last_targets = None
         import live_safety
         self.safe = live_safety.SafetyFilter(lo, hi, run.STIFFNESS, run.EFFORT, run.POLICY_DT)
+        self.status = None if status is None else Status(status)
+        self.suit_at = time.monotonic()
 
     @property
     def done(self):
@@ -62,6 +113,9 @@ class LivePolicy(run.MimicPolicy):
     def _update(self, bones):
         import torch
         joints, speed, trunk = self.target(self.retarget(bones))
+        self.suit_at = time.monotonic()
+        if self.status is not None:
+            self.status.suit_frame(self.suit_at)
         self.cmd_pos = torch.tensor(np.asarray(joints), dtype=torch.float32)
         self.cmd_vel = torch.tensor(np.asarray(speed), dtype=torch.float32)
         self.cmd_quat = torch.tensor(np.asarray(trunk), dtype=torch.float32)
@@ -99,11 +153,23 @@ class LivePolicy(run.MimicPolicy):
         try:
             targets = super().step(q, dq, rpy, gyro)
             self.last_targets = torch.tensor(self.safe(targets.numpy(), q), dtype=torch.float32)
+            if self.status is not None:
+                self._report(rpy, bool((self.last_targets - targets).abs().max() > 1e-6))
         except self.live_suit.StreamLost as e:
             self.stream_lost = str(e)
             print("\nSuit stream lost (%s): handing Lindy back." % e, flush=True)
             self.frame += 1
+            if self.status is not None:
+                self._report(rpy, False)
         return self.last_targets
+
+    def _report(self, rpy, clamped):
+        import torch
+        import live_safety
+        cur = run.quat_mul(self.yaw0_inv, run.quat_from_rpy(*torch.tensor(rpy, dtype=torch.float32)))
+        a, b = live_safety.up_axis(cur.numpy()), live_safety.up_axis(self.cmd_quat.numpy())
+        off = math.acos(max(-1.0, min(1.0, float(a @ b))))
+        self.status.step(time.monotonic() - self.suit_at, rpy[0], rpy[1], off, clamped, self.frame, self.stream_lost)
 
     def close(self):
         self.suit.close()
@@ -148,6 +214,7 @@ def main(argv=None, sdk=None, lines=None):
     ap.add_argument("--go", action="store_true", help="no prompts (yes, Enter, x, r): the app's safety box is the yes")
     ap.add_argument("--port", type=int, default=14043, help="Rokoko Studio Custom stream port")
     ap.add_argument("--actor", help="Rokoko actor name (default: the first with every bone)")
+    ap.add_argument("--status", help="write live numbers (suit, tilt, safety) to this JSON file for the app")
     ap.add_argument("--net", default="127.0.0.1", help="address for Booster's SDK (default 127.0.0.1, as the app)")
     args = ap.parse_args(argv)
     if args.seconds is not None and args.seconds <= 0:
@@ -174,7 +241,7 @@ def main(argv=None, sdk=None, lines=None):
     policy_file = live.approved_policy(args.policy)
     _confirm(policy_file, args.seconds, lines, args.go)
     calibration = calibrate(args.port, args.actor, lines, args.go)
-    policy = LivePolicy(policy_file, args.port, args.actor, calibration, args.seconds)
+    policy = LivePolicy(policy_file, args.port, args.actor, calibration, args.seconds, args.status)
 
     lindy = sdkdep.Lindy(sdk, args.net)
     try:

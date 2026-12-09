@@ -34,6 +34,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import robots  # noqa: E402
 import runs  # noqa: E402
+import suit  # noqa: E402
 import wifi  # noqa: E402
 
 MOVE_TIMEOUT = 0.5  # s without a joystick message before walking stops
@@ -82,7 +83,18 @@ class App:
              "modes": robots.MODES, "dances": list(robots.DANCES), "top_speed": self.top_speed,
              "limits": {"vx": robots.MAX_VX, "vy": robots.MAX_VY, "vyaw": robots.MAX_VYAW,
                         "head_pitch": robots.HEAD_PITCH, "head_yaw": robots.HEAD_YAW}}
+        if self.run is not None and self.run.kind == "live":
+            s["live"] = runs.live_status()
         return s
+
+    def check_suit(self):
+        """What reaches Lindy on the suit port, over a moment. Not while Follow me listens there itself."""
+        if self.run is not None and self.run.running and self.run.kind == "live":
+            raise robots.RobotError("Follow me is running: it shows the suit numbers itself")
+        try:
+            return suit.check()
+        except RuntimeError as e:
+            raise robots.RobotError(str(e))
 
     def check_claude(self, path):
         """Refuse a request from Claude that a person hasn't allowed."""
@@ -170,6 +182,8 @@ class App:
             argv, cwd, answers = runs.command(kind, policy, seconds, self.sim, firmware)
         except ValueError as e:
             raise robots.RobotError(str(e))
+        if kind == "live":
+            runs.LIVE_STATUS.unlink(missing_ok=True)  # never show the last run's numbers as this one's
         self.run = runs.Run(kind, argv, cwd, answers)
 
     def _robot_only(self, what):
@@ -263,6 +277,11 @@ def make_handler(app, code):
             if path == "/api/wifi":
                 try:
                     return self._send(200, app.wifi_networks())
+                except robots.RobotError as e:
+                    return self._send(409, {"error": str(e)})
+            if path == "/api/suit":
+                try:
+                    return self._send(200, app.check_suit())
                 except robots.RobotError as e:
                     return self._send(409, {"error": str(e)})
             if path == "/api/logs.zip":
