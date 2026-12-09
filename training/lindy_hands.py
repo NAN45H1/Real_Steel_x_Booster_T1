@@ -20,9 +20,10 @@ Left = Inspire RH56DFX, right = Inspire RH56DTP-2R (Mike's build, 2026-12-05).
 Same order and range on both. The left hand talks serial (rh56.py); the RH56DTP-2R talks Modbus TCP
 (192.168.11.210:6000 per github.com/rehawild/Inspire-RH56DTP-2R), so it needs its own small driver.
 
-The preview hand is a simple stand-in (palm box, two links per finger, thumb with rotate + bend), not
-Inspire's CAD. Its joint ranges are illustrative, so it shows what each target means, not exact geometry.
-It's not wired to lindy_live.py or the real hands yet.
+The preview uses Inspire's own hand model (meshes and joint limits, via dexsuite/dex-urdf), downloaded
+once to ~/.cache/lindy_hands; it needs `pip install trimesh` for that first download. Both preview hands
+use the same Inspire model; the RH56DTP-2R's tactile skin isn't shown.
+To drive the real hands while Lindy follows the suit, see lindy_hands_live.py.
 """
 import argparse
 import json
@@ -33,7 +34,6 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "inspire_hand_ros2"))
@@ -137,85 +137,85 @@ def demo_curls(t):
 
 # ---------------------------------------------------------------------------------------- preview
 
-# Illustrative joint travel (rad) from target 1000 (open) to 0 (closed).
-FINGER_PROX, FINGER_DIST, THUMB_BEND, THUMB_ROT = 1.45, 1.2, 0.9, 1.3
-FINGER_Y = (-0.027, -0.009, 0.009, 0.027)  # little .. index, across the palm
+# Inspire hand model from dexsuite/dex-urdf (repo MIT; Inspire's CAD meshes CC BY-NC-SA 4.0), pinned to one
+# commit and downloaded once into the cache, never committed here. Visual meshes are glTF; MuJoCo gets OBJ.
+MODEL_COMMIT = "f5e7132f22108164577fea4c25ef99b5cc0e1900"
+MODEL_URL = "https://raw.githubusercontent.com/dexsuite/dex-urdf/%s/robots/hands/inspire_hand/" % MODEL_COMMIT
+DEFAULT_CACHE = "~/.cache/lindy_hands"
+# URDF joint limits (rad) at target 0 (closed); 1000 (open) is 0 rad. The URDF's mimic joints follow the
+# drive joint by these ratios. Treating 0..1000 as linear in angle is our assumption, not Inspire's spec.
+FINGER_MAX, THUMB_YAW_MAX, THUMB_PITCH_MAX = 1.47, 1.308, 0.6
+FINGER_MIMIC = (1.06399, -0.04545)  # intermediate = a * proximal + b
+THUMB_MIMIC = (1.334, 0.667)  # thumb intermediate, distal = k * thumb pitch
+URDF_FINGERS = ("pinky", "ring", "middle", "index")  # Inspire DOF order
 
 
-def _hand_xml(side, y0):
-    # Palms face -x (the camera), fingers up; thumbs point inward like hands held up to the viewer.
-    m = 1 if side == "left" else -1
-    fingers = []
-    for name, y in zip(DOF_NAMES[:4], FINGER_Y):
-        y *= m
-        length = 0.045 if name in ("middle", "index") else 0.04
-        fingers.append(f"""
-      <body name="{side}_{name}_1" pos="0 {y:.3f} 0.05">
-        <joint name="{side}_{name}_1" axis="0 -1 0" range="0 {FINGER_PROX}"/>
-        <geom type="capsule" fromto="0 0 0 0 0 {length*0.55:.3f}" size="0.0075" rgba="0.85 0.85 0.88 1"/>
-        <body name="{side}_{name}_2" pos="0 0 {length*0.55:.3f}">
-          <joint name="{side}_{name}_2" axis="0 -1 0" range="0 {FINGER_DIST}"/>
-          <geom type="capsule" fromto="0 0 0 0 0 {length*0.45:.3f}" size="0.007" rgba="0.95 0.55 0.15 1"/>
-        </body>
-      </body>""")
-    return f"""
-    <body name="{side}_palm" pos="0 {y0} 0.15">
-      <geom type="box" size="0.012 0.04 0.05" rgba="0.2 0.2 0.25 1"/>
-      {''.join(fingers)}
-      <body name="{side}_thumb_0" pos="-0.012 {0.035*m:.3f} -0.02">
-        <joint name="{side}_thumb_rotate" axis="0 0 {m}" range="0 {THUMB_ROT}"/>
-        <geom type="capsule" fromto="0 0 0 -0.015 {0.015*m:.3f} 0.01" size="0.009" rgba="0.85 0.85 0.88 1"/>
-        <body name="{side}_thumb_1" pos="-0.015 {0.015*m:.3f} 0.01">
-          <joint name="{side}_thumb_bend" axis="0 0 {m}" range="0 {THUMB_BEND}"/>
-          <geom type="capsule" fromto="0 0 0 -0.01 {0.03*m:.3f} 0.01" size="0.0075" rgba="0.95 0.55 0.15 1"/>
-        </body>
-      </body>
-    </body>"""
+def _fetch(url):
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "lindy-hands"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read()
 
 
-def preview_xml():
-    return f"""<mujoco model="lindy_hands">
-  <visual><global offwidth="960" offheight="544"/><headlight ambient="0.4 0.4 0.4" diffuse="0.6 0.6 0.6"/></visual>
-  <worldbody>
-    <light pos="0 -0.5 1" dir="0 0.5 -1"/>
-    <geom type="plane" size="0.5 0.5 0.01" rgba="0.92 0.92 0.92 1"/>
-    {_hand_xml("left", -0.09)}
-    {_hand_xml("right", 0.09)}
-  </worldbody>
-</mujoco>"""
+def hand_urdf(side, cache=DEFAULT_CACHE):
+    """Path of a MuJoCo-ready URDF for one Inspire hand (downloading and converting it the first time)."""
+    import re
+    cache = Path(os.path.expanduser(cache)) / MODEL_COMMIT[:12]
+    out = cache / ("%s.urdf" % side)
+    if out.exists():
+        return out
+    import trimesh  # only needed for the one-time glTF -> OBJ conversion
+    cache.mkdir(parents=True, exist_ok=True)
+    urdf = _fetch(MODEL_URL + "inspire_hand_%s.urdf" % side).decode()
+    urdf = re.sub(r"<collision>.*?</collision>", "", urdf, flags=re.S)  # preview only: visuals
+    for mesh in sorted(set(re.findall(r'filename="(meshes/visual/[^"]+)\.glb"', urdf))):
+        obj = cache / (mesh.split("/")[-1] + ".obj")
+        glb = cache / "download.glb"
+        glb.write_bytes(_fetch(MODEL_URL + mesh + ".glb"))
+        trimesh.load(str(glb), force="mesh").export(str(obj))
+        glb.unlink()
+        urdf = urdf.replace('filename="%s.glb"' % mesh, 'filename="%s"' % obj.as_posix())
+    urdf = re.sub(r"(<robot [^>]*>)", r'\1<mujoco><compiler discardvisual="false" strippath="false"/></mujoco>',
+                  urdf, count=1)
+    out.write_text(urdf)
+    return out
 
 
 class HandPreview:
-    """Six targets per hand -> joint angles of the stand-in hands."""
+    """Both Inspire hands side by side, held up with palms to the camera. set(targets) poses them."""
 
-    def __init__(self):
+    def __init__(self, cache=DEFAULT_CACHE):
         import mujoco
         self.mujoco = mujoco
-        self.model = mujoco.MjModel.from_xml_string(preview_xml())
+        top = mujoco.MjSpec()
+        top.visual.global_.offwidth, top.visual.global_.offheight = 960, 544
+        top.worldbody.add_light(pos=[1, 0, 1.2], dir=[-0.7, 0, -0.7])
+        top.visual.headlight.ambient, top.visual.headlight.diffuse = [0.35] * 3, [0.6] * 3
+        for side, y in (("left", 0.1), ("right", -0.1)):
+            hand = mujoco.MjSpec.from_file(str(hand_urdf(side, cache)))
+            top.worldbody.add_frame(pos=[0, y, 0]).attach_body(hand.worldbody.first_body(), side + "_", "")
+        self.model = top.compile()
         self.data = mujoco.MjData(self.model)
-        self.adr = {}
-        for s in SIDES:
-            for n in DOF_NAMES[:4]:
-                for k in (1, 2):
-                    self.adr[f"{s}_{n}_{k}"] = self.model.joint(f"{s}_{n}_{k}").qposadr[0]
-            for n in ("thumb_bend", "thumb_rotate"):
-                self.adr[f"{s}_{n}"] = self.model.joint(f"{s}_{n}").qposadr[0]
+        self.adr = lambda name: self.model.joint(name).qposadr[0]
 
     def set(self, targets):
-        """targets: {side: six 0..1000 or None}; None = hold open."""
+        """targets: {side: six 0..1000 or None}; None = open."""
         q = self.data.qpos
         for s in SIDES:
             c = [1 - v / 1000 for v in (targets.get(s) or OPEN)]
-            for n, k in zip(DOF_NAMES[:4], c[:4]):
-                q[self.adr[f"{s}_{n}_1"]] = FINGER_PROX * k
-                q[self.adr[f"{s}_{n}_2"]] = FINGER_DIST * k
-            q[self.adr[f"{s}_thumb_bend"]] = THUMB_BEND * c[4]
-            q[self.adr[f"{s}_thumb_rotate"]] = THUMB_ROT * c[5]
+            for f, k in zip(URDF_FINGERS, c[:4]):
+                q[self.adr("%s_%s_proximal_joint" % (s, f))] = FINGER_MAX * k
+                q[self.adr("%s_%s_intermediate_joint" % (s, f))] = FINGER_MIMIC[0] * FINGER_MAX * k + FINGER_MIMIC[1]
+            pitch = THUMB_PITCH_MAX * c[4]
+            q[self.adr("%s_thumb_proximal_pitch_joint" % s)] = pitch
+            q[self.adr("%s_thumb_intermediate_joint" % s)] = THUMB_MIMIC[0] * pitch
+            q[self.adr("%s_thumb_distal_joint" % s)] = THUMB_MIMIC[1] * pitch
+            q[self.adr("%s_thumb_proximal_yaw_joint" % s)] = THUMB_YAW_MAX * c[5]
         self.mujoco.mj_kinematics(self.model, self.data)
 
     def camera(self, cam):
-        cam.lookat[:] = (0, 0, 0.18)
-        cam.distance, cam.azimuth, cam.elevation = 0.45, 0, -10
+        cam.lookat[:] = (0, 0, 0.11)
+        cam.distance, cam.azimuth, cam.elevation = 0.42, 180, -10
 
 
 def _render_frames(preview, source, seconds, fps):
