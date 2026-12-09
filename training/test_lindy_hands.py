@@ -66,13 +66,19 @@ class BothHandsTests(unittest.TestCase):
 
 
 class PreviewTests(unittest.TestCase):
+    """Downloads Inspire's hand model once (network + trimesh) into the cache."""
+
     def test_targets_set_joint_angles(self):
         p = lh.HandPreview()
         p.set({"left": [0] * 6, "right": None})
-        q = p.data.qpos
-        self.assertAlmostEqual(q[p.adr["left_index_1"]], lh.FINGER_PROX)
-        self.assertAlmostEqual(q[p.adr["left_thumb_rotate"]], lh.THUMB_ROT)
-        self.assertEqual(q[p.adr["right_index_1"]], 0.0)
+        q, adr = p.data.qpos, p.adr
+        self.assertAlmostEqual(q[adr("left_index_proximal_joint")], lh.FINGER_MAX)
+        self.assertAlmostEqual(q[adr("left_thumb_proximal_yaw_joint")], lh.THUMB_YAW_MAX)
+        self.assertAlmostEqual(q[adr("left_thumb_proximal_pitch_joint")], lh.THUMB_PITCH_MAX)
+        self.assertEqual(q[adr("right_index_proximal_joint")], 0.0)
+        for i in range(p.model.njnt):  # every pose stays inside the URDF's joint limits
+            lo, hi = p.model.jnt_range[i]
+            self.assertTrue(lo - 1e-3 <= q[p.model.jnt_qposadr[i]] <= hi + 1e-3, p.model.joint(i).name)
 
 
 if __name__ == "__main__":
