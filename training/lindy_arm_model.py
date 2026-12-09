@@ -28,8 +28,8 @@ How the wrist goes together (read off the 6 STLs in uusimmat_kai.zip and Mike's 
 ESTIMATES, to MEASURE on Lindy and then update the numbers in ARM (each is marked ESTIMATE below):
   - where the tube starts from the elbow axis (photo: about 45 mm), and so where both wrist axes are;
   - wrist joint ranges (printed parts and cables limit them, not the motors);
-  - which way is positive on each joint (here: roll is mirrored left/right, pitch + = hand bends toward
-    the palm), and the zero position (here: in the T-pose the palm faces forward, toward the side the elbow
+  - which way is positive on each joint (here: roll + = counter-clockwise seen from the hand, both arms;
+    pitch + = hand bends toward the palm), and the zero position (here: in the T-pose the palm faces forward, toward the side the elbow
     bends to, thumb up). The photos show the small motor's axis parallel to the elbow's, so pitch bends the
     hand the same way the elbow bends the forearm;
   - how the measured mass splits between motors, prints and hand (only the totals were measured);
@@ -89,6 +89,11 @@ def stl_volume(path):
     return abs(np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum()) / 6.0
 
 
+def pad3(size):
+    """MjSpec wants 3 sizes (MuJoCo 3.3.x); a cylinder uses 2 and a sphere 1."""
+    return list(size) + [0.0] * (3 - len(size))
+
+
 def masses(side):
     """Mass (kg) of each piece on one arm; the hand gets what's left of the measured total."""
     a = ARM
@@ -126,11 +131,11 @@ def build_spec(wrist_joints):
 
     def mass_geom(body, kind, size, pos, mass, quat=(1, 0, 0, 0)):
         """Invisible solid that carries a piece's mass and inertia (MuJoCo sums them into the body)."""
-        body.add_geom(type=kind, size=size, pos=pos, quat=list(quat), mass=mass, contype=0, conaffinity=0,
+        body.add_geom(type=kind, size=pad3(size), pos=pos, quat=list(quat), mass=mass, contype=0, conaffinity=0,
                       group=3, rgba=[0, 0, 0, 0])
 
     def collider(body, kind, size, pos, quat=(1, 0, 0, 0), fromto=None):
-        g = body.add_geom(type=kind, size=size, pos=pos, quat=list(quat), density=0, mass=0,
+        g = body.add_geom(type=kind, size=pad3(size), pos=pos, quat=list(quat), density=0, mass=0,
                           contype=1, conaffinity=1, group=3, rgba=[0.4, 0.4, 0.4, 0])
         if fromto is not None:
             g.fromto = fromto
@@ -151,7 +156,7 @@ def build_spec(wrist_joints):
 
         y0, L = a["tube_start"], a["tube_length"]
         visual(mount, "43_i_35", [0, y0, 0])
-        mount.add_geom(type=CYL, size=[0.024, (y0 - 0.012) / 2], pos=[0, 0.012 + (y0 - 0.012) / 2, 0], quat=q_y,
+        mount.add_geom(type=CYL, size=pad3([0.024, (y0 - 0.012) / 2]), pos=[0, 0.012 + (y0 - 0.012) / 2, 0], quat=q_y,
                        rgba=black, contype=0, conaffinity=0, group=1, density=0, mass=0)   # adapter to the elbow
         mass_geom(mount, CYL, [0.026, 0.0275], [0, y0 + L - 0.0275, 0], m["big_motor"] + m["43_i_35"], q_y)
         collider(mount, CYL, [0.029, L / 2 + 0.01], [0, y0 + L / 2 - 0.01, 0], q_y)
@@ -186,7 +191,7 @@ def build_spec(wrist_joints):
         # hand is the left's mirror image.
         hp, hf, hw, ht = a["hand_palm"], a["hand_finger"], a["hand_width"], a["hand_thickness"]
         hand = pitch.add_body(name=side + "_inspire_hand", pos=[0, ym, 0.004], quat=q_side)
-        hand.add_geom(type=CYL, size=[0.024, 0.008], pos=[0, s * 0.008, 0], quat=q_y, rgba=grey,
+        hand.add_geom(type=CYL, size=pad3([0.024, 0.008]), pos=[0, s * 0.008, 0], quat=q_y, rgba=grey,
                       contype=0, conaffinity=0, group=1, density=0, mass=0)              # round base
         hand.add_geom(type=BOX, size=[ht / 2, (hp - 0.016) / 2, hw / 2], pos=[0, s * (0.016 + (hp - 0.016) / 2), 0],
                       rgba=white, contype=1, conaffinity=1, group=1, density=0, mass=0)  # palm
@@ -222,7 +227,6 @@ def write_models():
 
 def arm_mass(model, side):
     """Mass (kg) of everything from the elbow_yaw link out."""
-    import mujoco
     root = model.body(side + "_elbow_yaw_link").id
     ids = [b for b in range(model.nbody) if b == root or _has_ancestor(model, b, root)]
     return float(model.body_mass[ids].sum())
