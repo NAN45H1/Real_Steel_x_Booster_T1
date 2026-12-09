@@ -1,6 +1,6 @@
 # First live follow-me run on Lindy: gantry checklist
 
-One page for the first time Lindy follows the suit live (`training/lindy_live.py`, policy `general` =
+One page for the first time Lindy follows the suit live (`training/lindy_live_run.py`, policy `general` =
 iteration 133,750). Print it and tick each box. If a box can't be ticked, stop there. Nothing here needs speed.
 
 **People:** Mike wears the suit. A **second person** stands at the gantry with the E-STOP and does nothing
@@ -8,13 +8,10 @@ else. The suit operator can't watch Lindy's feet and hold a stop at the same tim
 
 ## A. Before the day (go / no-go, as of 2026-12-09)
 
-- [ ] **Firmware.** `lindy_live.py` runs through booster_deploy, which needs firmware **1.7.2 or newer**.
-      Lindy is on 1.6.2.2 (`app/HANDOVER.md`). Either the update to 1.8.1.2 is done, or there is an SDK
-      live runner (like `lindy_sdk_deploy.py` for motions). Until one is true, live follow-me can't run on
-      Lindy, only in `--sim`.
-- [ ] **Code on main.** The safety filter (`training/live_safety.py`) and `lindy_follow.py` are on branch
-      `claude/project-thread-ll7xkc`. Merge them before the copy in step C3, because the launcher copies
-      only committed `app/` and `training/`.
+- [x] **Firmware.** Not needed any more: `training/lindy_live_run.py` follows the suit on Lindy's current
+      firmware (1.6.2.2) through Booster's motor SDK, with `live_safety.py`'s filter. Use it, not `lindy_live.py`.
+- [x] **Code on main.** `live_safety.py`, `lindy_follow.py` and `lindy_live_run.py` are on main (2026-12-09).
+      Copy them to Lindy with the launcher (step C3).
 - [ ] **Suit can stream.** Rokoko Studio must allow livestream (a Creator / paid seat; the Member role blocks it).
 - [ ] **Arms match the policy.** `general` is trained with the custom wrist and hand on **both** arms. Run it
       only if Lindy's arms match. Otherwise use the stock-arm policy once it passes its checks.
@@ -48,9 +45,10 @@ else. The suit operator can't watch Lindy's feet and hold a stop at the same tim
 
 ## D. The runs (stop the ladder at the first failure)
 
-On Lindy: `source /opt/booster/BoosterRos2Interface/install/setup.bash`, then
-`python3 training/lindy_live.py training/policies/general --seconds 10`.
-Type `yes`, stand still and straight for the 1 s calibration, then `x` (prepare pose) and `r` (follow).
+In a terminal on Lindy: `python3 training/lindy_live_run.py training/policies/general --seconds 10`
+(or the app's Follow me, which runs the same with `--go` after you tick its safety box).
+Type `yes`, stand still and straight, facing where Lindy faces, Enter to calibrate, then `x` (prepare pose)
+and `r` (follow).
 
 | Run | What Mike does | Length |
 |---|---|---|
