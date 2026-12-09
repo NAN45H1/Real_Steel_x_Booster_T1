@@ -108,7 +108,7 @@ def export(ckpt, dest):
     info = {"motion": "lafan1", "arms": "stock-arm fine-tune (lindy_stock.py ARMS train: 0-1.3 kg at each wrist)",
             "trained_in": "MuJoCo Warp on the GPU (mjw_env.py, lindy_gpu_train.py PPO) via lindy_stock.py",
             "env_steps": int(s["env_steps"]), "iteration": int(s["iteration"]),
-            "checkpoint": str(Path(ckpt).resolve().relative_to(REPO.resolve())).replace("\\", "/"),
+            "checkpoint": "training/logs/mjw/%s/%s" % (Path(ckpt).parent.name, Path(ckpt).name),
             "exported": datetime.datetime.now().isoformat(timespec="seconds")}
     (dest / "info.json").write_text(json.dumps(info, indent=2) + "\n")
 
