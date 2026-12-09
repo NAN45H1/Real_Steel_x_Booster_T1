@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lindy</title>
+<style>
+:root {
+  --slate: #1d2830; --panel: #273640; --line: #3a4c58; --text: #e8eef2; --dim: #93a6b3;
+  --arm: #ffc400; --stop: #e5322d; --ok: #3ccf8e;
+  font-family: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--slate); color: var(--text); font-size: 17px; line-height: 1.4;
+       padding: 0 16px calc(110px + env(safe-area-inset-bottom)); max-width: 560px; margin-inline: auto; }
+button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid var(--arm); outline-offset: 2px; }
+a { color: var(--dim); }
+
+/* status strip: what Lindy is doing right now */
+#strip { display: flex; gap: 18px; padding: 14px 0 10px; border-bottom: 1px solid var(--line); align-items: baseline; }
+#strip .name { font-size: 20px; white-space: nowrap; font-weight: 700; letter-spacing: .02em; margin-right: auto; }
+#strip .v { font-size: 15px; color: var(--dim); } #strip b { color: var(--text); font-weight: 600; }
+#link { width: 10px; height: 10px; border-radius: 50%; background: var(--stop); align-self: center; }
+#link.on { background: var(--ok); }
+
+/* the one big thing: follow me */
+#follow { margin: 22px 0 8px; }
+#follow h1 { font-size: 54px; line-height: 1; margin: 0 0 6px; font-weight: 800; letter-spacing: -.01em; }
+#follow p { margin: 0 0 16px; color: var(--dim); max-width: 34ch; }
+.chips { display: flex; gap: 8px; margin-bottom: 14px; }
+.chips button { flex: 1; padding: 12px 0; background: var(--panel); border-radius: 6px; font-size: 18px; }
+.chips button[aria-pressed="true"] { background: var(--text); color: var(--slate); font-weight: 700; }
+label.safe { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border: 1px dashed var(--line);
+             border-radius: 6px; margin-bottom: 14px; font-size: 15px; color: var(--dim); }
+label.safe input { width: 24px; height: 24px; accent-color: var(--arm); flex: none; }
+#go { width: 100%; padding: 26px 0; font-size: 28px; font-weight: 800; border-radius: 10px;
+      background: repeating-linear-gradient(-45deg, var(--arm) 0 18px, #e6b000 18px 36px); color: #1d1a00; }
+#go:disabled { background: var(--panel); color: var(--dim); cursor: not-allowed; }
+#go.running { background: var(--text); color: var(--slate); }
+select { width: 100%; font: inherit; padding: 10px; margin-bottom: 14px; background: var(--panel); color: var(--text);
+         border: 1px solid var(--line); border-radius: 6px; }
+
+#out { white-space: pre-wrap; font-size: 13px; color: var(--dim); background: #16202a; border-radius: 6px;
+       padding: 10px; max-height: 180px; overflow: auto; margin-top: 12px; display: none; }
+#out.show { display: block; }
+
+h2 { font-size: 22px; margin: 34px 0 10px; }
+.row { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.row button { padding: 14px 8px; background: var(--panel); border-radius: 6px; text-align: left; }
+.row button.cur { box-shadow: inset 0 0 0 2px var(--text); }
+.row button small { display: block; color: var(--dim); font-size: 13px; }
+
+#note { min-height: 1.4em; margin-top: 10px; font-size: 15px; }
+#note.err { color: #ff8a80; }
+
+/* always there: STOP */
+#estop { position: fixed; left: 0; right: 0; bottom: 0; padding: 22px 0 calc(22px + env(safe-area-inset-bottom));
+         background: var(--stop); color: #fff; font-size: 30px; font-weight: 800; letter-spacing: .06em; width: 100%; }
+#estop small { display: block; font-size: 13px; font-weight: 400; letter-spacing: 0; opacity: .9; }
+
+#gate { position: fixed; inset: 0; background: var(--slate); display: none; place-content: center; gap: 12px; padding: 24px; }
+#gate input { font: inherit; font-size: 28px; padding: 10px; width: 8ch; text-align: center; }
+#gate button { padding: 12px; background: var(--text); color: var(--slate); border-radius: 6px; font-weight: 700; }
+</style>
+</head>
+<body>
+<header id="strip">
+  <span class="name" id="name">Lindy</span>
+  <span class="v">mode <b id="mode">–</b></span>
+  <span class="v">battery <b id="bat">–</b></span>
+  <span class="v">tilt <b id="tilt">–</b></span>
+  <span id="link" title="connection to Lindy"></span>
+</header>
+
+<section id="follow">
+  <h1>Follow me</h1>
+  <p>Wear the suit, stream it from Rokoko Studio to Lindy, stand straight facing the same way as Lindy, then press Start.</p>
+  <select id="policy" aria-label="Follow-me policy"></select>
+  <div class="chips" role="group" aria-label="How long">
+    <button data-s="10" aria-pressed="true">10 s</button><button data-s="20">20 s</button>
+    <button data-s="30">30 s</button><button data-s="0">Until stop</button>
+  </div>
+  <label class="safe"><input type="checkbox" id="safe">Lindy is in the gantry with its feet on the ground, standing in Prepare mode, and nobody is within reach.</label>
+  <button id="go" disabled>Start following</button>
+  <div id="out"></div>
+  <div id="note" role="status"></div>
+</section>
+
+<h2>Mode</h2>
+<div class="row" id="modes"></div>
+
+<h2>Skills</h2>
+<div class="row" id="skills"></div>
+
+<p style="margin-top:34px"><a href="/">Full controls</a> (walking joystick, head, Wi-Fi, logs).</p>
+
+<button id="estop">STOP<small>Damping: Lindy goes limp. Use only in the gantry.</small></button>
+
+<div id="gate"><p>Enter the code shown where the app was started.</p>
+  <input id="code" inputmode="numeric" maxlength="6" autocomplete="off"><button id="codego">Connect</button></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let code = localStorage.getItem("lindyCode") || "", state = null, seconds = 10, policiesLoaded = false;
+
+function note(text, err) { const n = $("#note"); n.textContent = text; n.className = err ? "err" : ""; }
+async function api(path, body) {
+  const opts = { headers: { "X-Lindy-Code": code } };
+  if (body !== undefined) { opts.method = "POST"; opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+  const r = await fetch(path, opts);
+  if (r.status === 401) { $("#gate").style.display = "grid"; throw new Error("code"); }
+  const data = r.headers.get("Content-Type").includes("json") ? await r.json() : null;
+  if (!r.ok) throw new Error(data && data.error || r.statusText);
+  return data;
+}
+async function cmd(path, body, done) {
+  try { await api(path, body); if (done) note(done); } catch (e) { if (e.message !== "code") note(e.message, true); }
+}
+$("#codego").onclick = () => { code = $("#code").value.trim(); localStorage.setItem("lindyCode", code); $("#gate").style.display = "none"; };
+
+$("#estop").onclick = () => cmd("/api/estop", {}, "Stopped: Damping mode, Lindy is limp.");
+
+document.querySelectorAll(".chips button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".chips button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  seconds = Number(b.dataset.s);
+});
+$("#safe").onchange = () => render(state);
+$("#go").onclick = () => {
+  if (running("live")) return cmd("/api/run/stop", {}, "Stopping: Lindy goes back to Walking.");
+  cmd("/api/run/start", { kind: "live", policy: $("#policy").value, seconds: seconds || null, confirmed: $("#safe").checked },
+      "Started. Stand still for calibration.");
+  $("#safe").checked = false;   // ticked again for every run
+};
+
+function running(kind) { return state && state.run && state.run.running && (!kind || state.run.kind === kind); }
+
+function render(s) {
+  if (!s) return;
+  const r = s.robot;
+  $("#name").textContent = r.name || "Lindy";
+  $("#mode").textContent = r.mode || "–";
+  $("#bat").textContent = r.battery == null ? "–" : Math.round(r.battery) + "%";
+  $("#tilt").textContent = r.pitch == null ? "–" : Math.round(Math.max(Math.abs(r.roll), Math.abs(r.pitch)) * 57.3) + "°";
+  $("#link").className = r.state_age != null && r.state_age < 1 ? "on" : "";
+  const go = $("#go"), live = running("live");
+  go.className = live ? "running" : "";
+  go.textContent = live ? "Stop following" : "Start following";
+  go.disabled = !live && (running() || !$("#policy").value || (!s.sim && !$("#safe").checked));
+  const out = $("#out");
+  if (s.run && s.run.kind === "live") { out.className = "show"; out.textContent = s.run.output.split("\n").slice(-12).join("\n"); }
+  document.querySelectorAll("#modes button").forEach(b => b.classList.toggle("cur", b.dataset.m === r.mode));
+  if (!$("#modes").children.length) s.modes.forEach(m => {
+    const b = document.createElement("button"); b.textContent = m[0].toUpperCase() + m.slice(1); b.dataset.m = m;
+    b.onclick = () => cmd("/api/mode", { mode: m }, b.textContent + " mode."); $("#modes").append(b);
+  });
+}
+
+async function loadPolicies() {
+  const list = await api("/api/policies");
+  const general = list.filter(p => p.live_check), sel = $("#policy");
+  sel.innerHTML = general.length ? "" : "<option value=''>No follow-me policy passed yet</option>";
+  general.forEach(p => { const o = document.createElement("option"); o.value = p.folder; o.textContent = p.name; sel.append(o); });
+  const box = $("#skills"); box.innerHTML = "";
+  list.filter(p => p.motion_check).forEach(p => {
+    const b = document.createElement("button");
+    b.innerHTML = p.name.replace(/_t1$/, "").replace(/_/g, " ") + "<small>play once</small>";
+    b.onclick = () => {
+      if (!state.sim && !$("#safe").checked) return note("Tick the gantry box above first.", true);
+      cmd("/api/run/start", { kind: "motion", policy: p.folder, seconds: null, confirmed: $("#safe").checked }, "Playing " + p.name + ".");
+      $("#safe").checked = false;
+    };
+    box.append(b);
+  });
+  if (!box.children.length) box.textContent = "No skill has passed its check yet.";
+  policiesLoaded = true;
+}
+
+async function poll() {
+  try {
+    state = await api("/api/state");
+    if (!policiesLoaded) await loadPolicies();
+    render(state);
+  } catch (e) { if (e.message !== "code") { $("#link").className = ""; note("Can't reach Lindy's app: " + e.message, true); } }
+  setTimeout(poll, 500);
+}
+poll();
+</script>
+</body>
+</html>

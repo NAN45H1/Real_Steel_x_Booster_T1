@@ -71,6 +71,8 @@ def command(kind, policy, seconds, sim, firmware=None):
         if not policy:
             raise ValueError("live follow needs a general policy")
         venv = "sim-venv" if sim else "robot-venv"
+        if not sim and old_firmware(firmware):  # lindy_live.py needs 1.7.2: our own SDK path, one press
+            return [str(_venv_python(venv)), str(TRAINING / "lindy_live_run.py"), policy] + secs + ["--go"], REPO, []
         argv = [str(_venv_python(venv)), str(TRAINING / "lindy_live.py"), policy] + (["--sim"] if sim else []) + secs
         return argv, REPO, ["yes"]
     # arms: the suit drives Lindy's arms; in the simulator, the arm viewer
