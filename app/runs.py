@@ -21,6 +21,7 @@ EXTERNAL = REPO / "external"
 LOGS = Path(__file__).resolve().parent / "logs"  # every run's output, one file per run
 LIVE_STATUS = LOGS / "live_status.json"  # lindy_live_run.py's live numbers (suit, tilt, safety) for the page
 KINDS = ("motion", "live", "arms")
+HANDS = {"left": "serial:/dev/ttyUSB0", "right": "modbus:192.168.11.210"}  # Mike's build (2026-12-05)
 OUTPUT_CHARS = 20000
 
 
@@ -56,8 +57,9 @@ def old_firmware(version):
         return True
 
 
-def command(kind, policy, seconds, sim, firmware=None):
-    """(argv, cwd, answers) for a run. answers go to the program's prompts, in order, at start."""
+def command(kind, policy, seconds, sim, firmware=None, hands=False):
+    """(argv, cwd, answers) for a run. answers go to the program's prompts, in order, at start.
+    hands: Follow me also drives the Inspire hands from the gloves (our SDK path only)."""
     if kind not in KINDS:
         raise ValueError("unknown run %r" % kind)
     secs = [] if seconds is None else ["--seconds", "%g" % seconds]
@@ -72,6 +74,12 @@ def command(kind, policy, seconds, sim, firmware=None):
         if not policy:
             raise ValueError("live follow needs a general policy")
         venv = "sim-venv" if sim else "robot-venv"
+        if hands:
+            if sim or not old_firmware(firmware):
+                raise ValueError("hands follow only on the real Lindy, through our own runner (firmware < 1.7.2)")
+            return ([str(_venv_python(venv)), str(TRAINING / "lindy_follow_hands.py"), policy] + secs
+                    + ["--go", "--status", str(LIVE_STATUS), "--left", HANDS["left"], "--right", HANDS["right"]],
+                    REPO, [])
         if not sim and old_firmware(firmware):  # lindy_live.py needs 1.7.2: our own SDK path, one press
             return ([str(_venv_python(venv)), str(TRAINING / "lindy_live_run.py"), policy] + secs
                     + ["--go", "--status", str(LIVE_STATUS)], REPO, [])

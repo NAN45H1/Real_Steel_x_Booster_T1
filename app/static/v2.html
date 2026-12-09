@@ -101,8 +101,12 @@ code { font-size: 13px; background: #16202a; padding: 2px 5px; border-radius: 4p
     <button data-s="10" aria-pressed="true">10 s</button><button data-s="20">20 s</button>
     <button data-s="30">30 s</button><button data-s="0">Until stop</button>
   </div>
+  <label class="safe"><input type="checkbox" id="hands">Hands too: the Inspire hands follow the Smartgloves. Keep fingers out of them.</label>
   <label class="safe"><input type="checkbox" id="safe">Lindy is in the gantry with its feet on the ground, standing in Prepare mode, and nobody is within reach.</label>
   <button id="go" disabled>Start following</button>
+  <div id="handcal" class="chips" style="display:none; margin-top:12px">
+    <button id="cal-o">Gloves open: calibrate</button><button id="cal-c">Fist: calibrate</button>
+  </div>
   <div id="live" aria-live="polite">
     <div id="warn"></div>
     <div class="small">Balance: how far Lindy leans (STOP line at 34°)</div>
@@ -168,8 +172,8 @@ document.querySelectorAll(".chips button").forEach(b => b.onclick = () => {
 $("#safe").onchange = () => render(state);
 $("#go").onclick = () => {
   if (running("live")) return cmd("/api/run/stop", {}, "Stopping: Lindy goes back to Walking.");
-  cmd("/api/run/start", { kind: "live", policy: $("#policy").value, seconds: seconds || null, confirmed: $("#safe").checked },
-      "Started. Stand still for calibration.");
+  cmd("/api/run/start", { kind: "live", policy: $("#policy").value, seconds: seconds || null, confirmed: $("#safe").checked,
+      hands: $("#hands").checked }, "Started. Stand still for calibration.");
   $("#safe").checked = false;   // ticked again for every run
 };
 
@@ -189,7 +193,11 @@ $("#suitcheck").onclick = async () => {
   } catch (e) { if (e.message !== "code") r.textContent = e.message; }
 };
 
+$("#cal-o").onclick = () => cmd("/api/run/send", { text: "o" }, "Calibrating open: hold your hands flat, fingers straight.");
+$("#cal-c").onclick = () => cmd("/api/run/send", { text: "c" }, "Calibrating closed: make a fist, thumb across the fingers.");
+
 function renderLive(s) {
+  $("#handcal").style.display = running("live") && s.run.output.includes("Hands: starting") ? "flex" : "none";
   const box = $("#live"), L = s.live, show = running("live") || (s.run && s.run.kind === "live" && L);
   box.className = show ? "show" : "";
   if (!show || !L) return;
