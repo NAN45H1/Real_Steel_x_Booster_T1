@@ -19,6 +19,11 @@ ARMS (per side: "stock" = Booster's lower forearm and hand ball, "custom" = lind
     both    both custom (= lindy_robot.py)                  (the plan)
     train   both payload: 0 to 1.30 kg extra at each wrist, independently, so one policy covers all three
 
+Results (2026-12-09, lindy_stock_eval.py): general it133750 scores 1862 on stock, 1736 on left, 1834 on both, so it
+already runs on stock arms. A fine-tune from it on ARMS train (seed below, --desired-kl 0.006 --max-lr 3e-4 --entropy 0,
+3000 iterations) only got worse (worst setup 1162-1425), so it was dropped. When resuming from it133750, pass
+--steps above 29e9 (its env steps), or lindy_gpu_train stops at once.
+
 `seed` makes a checkpoint from an exported policy.pt (its actor and observation normaliser; a new critic, fitted
 with the actor frozen before PPO may change the actor), for fine-tuning when the full checkpoint isn't on this PC.
 """
