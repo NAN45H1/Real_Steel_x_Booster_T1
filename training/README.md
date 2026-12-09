@@ -23,6 +23,7 @@ motion CSV ──► motion .npz ──► train (hours) ──► export ──
 | `lindy_mj_train.py` | any PC (CPU) | The same training in MuJoCo, no NVIDIA GPU needed. See [section 1b](#1b-train-in-mujoco-on-any-pc-cpu-only). |
 | `lindy_follow.py` | any PC (CPU) | Pass/fail for a general policy fed a motion or a take frame by frame, as live. See [section 1c](#1c-a-general-policy-that-follows-you). |
 | `lindy_live.py` | laptop (`--sim`) / Lindy | A general policy follows your suit live, in MuJoCo or on the robot. See [section 1c](#1c-a-general-policy-that-follows-you). |
+| `rokoko_sdk_stream.py` | laptop | Suit -> the same stream as Studio's, through Rokoko's Device SDK: no Studio seat needed ([section 4](#streaming-without-rokoko-studio-device-sdk)). |
 | `lindy_deploy.py` | Lindy | Runs a checked policy on the real robot through booster_deploy. See [section 4](#4-on-lindy). |
 
 **What this is and isn't.** BeyondMimic trains **one policy per motion**: the T1 dance, a punch combo, and so on. It is the first real step: the same Isaac Lab setup, robot model, motor limits, MuJoCo check and deploy path are what the live "Real Steel" shadowing needs. Live shadowing itself needs a general tracker trained on thousands of motions. That is the next stage, and it builds on this.
@@ -298,13 +299,44 @@ python3 training/lindy_deploy.py training/policies/t1_dance               # ours
 3. Press **A** (or `r`): the policy plays the motion, then holds the last frame for 2 s.
 4. At the end, or on **Ctrl-C**, Booster's Walking mode takes over again.
 
+### Streaming without Rokoko Studio (Device SDK)
+
+Studio's livestream needs a paid seat. Rokoko's **Device SDK** (sdk.rokoko.com, needs Rokoko's SDK licence; it is
+installed on the laptop) is their documented way to read the suit from your own program. It gives raw sensor
+orientations, no skeleton, so `rokoko_sdk_stream.py` solves the body itself and sends the **same** Custom JSON
+stream Studio would (UDP 14043). `rokoko_to_t1.py record`, `lindy_follow.py` and `lindy_live.py` don't change.
+
+Once, with the suit on USB and Rokoko Studio closed (the SDK driver and Studio both receive the suit on port 14041;
+running both at once is untested), point the suit's Wi-Fi at the laptop. From `%ROKOKO_SDK_HOME%\examples\python`:
+
+```powershell
+rokoko-sdk                                       # Rokoko's driver; leave it running in its own window
+python network_configuration.py set --ssid "<Wi-Fi name>" --receiver-address auto --receiver-port 14041
+```
+
+Unplug the USB and restart the suit. Then each session:
+
+```powershell
+rokoko-sdk                                                   # window 1
+python training/rokoko_sdk_stream.py --height 1.80           # window 2: your height in metres
+```
+
+It counts down twice: **stand still and straight, arms down, feet forward**, then **raise both arms straight
+forward and hold**. That tells it which way you face, whatever way the sensors sit. Then it streams to this laptop;
+`--to <Lindy's IP>:14043` sends it to Lindy instead. Lower your arms and start `record` / `lindy_live.py` as usual
+(they still want their own second of standing straight).
+
+What it does not do (yet): jumps and stairs (the lower foot is pinned to the floor), fingers (Smartgloves), head.
+Bone lengths are average proportions of `--height`. Not yet run on the real suit.
+
 ### Following your suit live
 
 `lindy_live.py` runs a general policy (section 1c) with the target taken live from the suit instead of a
 motion file: the same booster_deploy flow and the same safety stops as `lindy_deploy.py`. Rehearse with
 `--sim` on the laptop first; it runs the exact same policy code in booster_deploy's MuJoCo.
 
-In Rokoko Studio, send the Custom stream (JSON, port 14043) to Lindy's IP address. Then on Lindy:
+In Rokoko Studio, send the Custom stream (JSON, port 14043) to Lindy's IP address (or, without a Studio seat,
+`rokoko_sdk_stream.py --to <Lindy's IP>:14043`, see above). Then on Lindy:
 
 ```bash
 source /opt/booster/BoosterRos2Interface/install/setup.bash
