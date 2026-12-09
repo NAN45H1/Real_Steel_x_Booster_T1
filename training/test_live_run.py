@@ -5,6 +5,7 @@ test_sdk_deploy.py through the fake SDK, with Booster's trained dance policy. Ab
     external/sim-venv/bin/python -m unittest training/test_live_run.py
 """
 import io
+import json
 import math
 import socket
 import sys
@@ -79,7 +80,8 @@ class LiveRunTests(unittest.TestCase):
         sys.stdout = fake.Tee(real, out)
         try:
             with mock.patch.object(lr, "COUNTDOWN", 0.0), mock.patch.object(lr.LivePolicy, "reset", reset_and_go):
-                code = lr.main([str(self.folder), "--seconds", str(seconds), "--go", "--port", str(PORT)],
+                code = lr.main([str(self.folder), "--seconds", str(seconds), "--go", "--port", str(PORT),
+                                "--status", str(self.folder / "status.json")],
                                sdk=sdk, lines=io.StringIO(""))
         finally:
             sys.stdout = real
@@ -156,11 +158,16 @@ class LiveRunTests(unittest.TestCase):
         m = __import__("re").search(r"followed the motion to (\d\.\d+) rad", out)
         self.assertIsNotNone(m, out)
         self.assertLess(float(m.group(1)), 0.25)
+        status = json.loads((self.folder / "status.json").read_text())   # what the app's page shows
+        self.assertGreater(status["suit_fps"], 20)
+        self.assertLess(status["suit_age_ms"], 100)
+        self.assertIsNone(status["stream_lost"])
         print("live follow: %.3f rad, most tilted %.1f deg" % (float(m.group(1)), math.degrees(world.max_tilt)))
 
     def test_suit_stream_lost_hands_back_to_walking(self):
         code, sdk, world, out = self.run_live(20, stream_for=2.0)
         self.assertIn("Suit stream lost", out)
+        self.assertIn("no suit frame", json.loads((self.folder / "status.json").read_text())["stream_lost"])
         self.assertEqual(sdk.modes, ["Custom", "Walking"])
         self.assertLess(world.max_tilt, math.radians(30))
 

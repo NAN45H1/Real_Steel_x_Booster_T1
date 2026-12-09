@@ -62,6 +62,26 @@ h2 { font-size: 22px; margin: 34px 0 10px; }
 #gate { position: fixed; inset: 0; background: var(--slate); display: none; place-content: center; gap: 12px; padding: 24px; }
 #gate input { font: inherit; font-size: 28px; padding: 10px; width: 8ch; text-align: center; }
 #gate button { padding: 12px; background: var(--text); color: var(--slate); border-radius: 6px; font-weight: 700; }
+
+/* live numbers while following */
+#live { display: none; margin-top: 14px; }
+#live.show { display: block; }
+#warn { padding: 10px 12px; border-radius: 6px; background: var(--arm); color: #1d1a00; font-weight: 600; margin-bottom: 10px; display: none; }
+#warn.show { display: block; } #warn.bad { background: var(--stop); color: #fff; }
+.gauge { position: relative; height: 18px; background: var(--panel); border-radius: 9px; overflow: hidden; margin: 4px 0 2px; }
+.gauge i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ok); transition: width .2s; }
+.gauge i.mid { background: var(--arm); } .gauge i.hi { background: var(--stop); }
+.gauge b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); opacity: .6; }
+.nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.nums div { background: var(--panel); border-radius: 6px; padding: 8px 10px; }
+.nums b { display: block; font-size: 24px; } .nums span { font-size: 13px; color: var(--dim); }
+.small { font-size: 14px; color: var(--dim); }
+
+/* suit check */
+#suitbox { background: var(--panel); border-radius: 6px; padding: 12px; }
+#suitbox button { padding: 10px 14px; background: var(--text); color: var(--slate); border-radius: 6px; font-weight: 700; }
+#suitres { margin: 10px 0 0; }
+code { font-size: 13px; background: #16202a; padding: 2px 5px; border-radius: 4px; word-break: break-all; }
 </style>
 </head>
 <body>
@@ -83,9 +103,29 @@ h2 { font-size: 22px; margin: 34px 0 10px; }
   </div>
   <label class="safe"><input type="checkbox" id="safe">Lindy is in the gantry with its feet on the ground, standing in Prepare mode, and nobody is within reach.</label>
   <button id="go" disabled>Start following</button>
+  <div id="live" aria-live="polite">
+    <div id="warn"></div>
+    <div class="small">Balance: how far Lindy leans (STOP line at 34°)</div>
+    <div class="gauge" aria-hidden="true"><i id="tiltbar"></i><b style="left:61.8%"></b><b style="left:100%"></b></div>
+    <div class="nums">
+      <div><b id="n-age">–</b><span>suit delay, ms</span></div>
+      <div><b id="n-fps">–</b><span>suit frames/s</span></div>
+      <div><b id="n-off">–</b><span>trunk gap, °</span></div>
+    </div>
+    <p class="small" id="n-more"></p>
+  </div>
   <div id="out"></div>
   <div id="note" role="status"></div>
 </section>
+
+<h2>Suit</h2>
+<div id="suitbox">
+  <p class="small" style="margin-top:0">Send the suit to Lindy at <code id="dest">this address, port 14043</code>.
+  From Rokoko Studio: Custom stream, JSON. Without a Studio seat, on the laptop:
+  <code id="sdkcmd">python training/rokoko_sdk_stream.py --height 1.80 --to LINDY:14043</code></p>
+  <button id="suitcheck">Check suit</button>
+  <p id="suitres" class="small"></p>
+</div>
 
 <h2>Mode</h2>
 <div class="row" id="modes"></div>
@@ -135,6 +175,37 @@ $("#go").onclick = () => {
 
 function running(kind) { return state && state.run && state.run.running && (!kind || state.run.kind === kind); }
 
+
+const host = location.hostname || "LINDY";
+$("#dest").textContent = host + ", UDP port 14043";
+$("#sdkcmd").textContent = "python training/rokoko_sdk_stream.py --height 1.80 --to " + host + ":14043";
+$("#suitcheck").onclick = async () => {
+  const r = $("#suitres"); r.textContent = "Listening for 1.5 s...";
+  try {
+    const c = await api("/api/suit");
+    r.textContent = c.frames ? "Suit reaching Lindy: " + Math.round(c.fps) + " frames/s from " + c.senders.join(", ") +
+      (c.actors.length ? ", actor " + c.actors.join(", ") : "") + "."
+      : "Nothing arriving on port " + c.port + ". Check the stream's address and that the laptop is on Lindy's Wi-Fi.";
+  } catch (e) { if (e.message !== "code") r.textContent = e.message; }
+};
+
+function renderLive(s) {
+  const box = $("#live"), L = s.live, show = running("live") || (s.run && s.run.kind === "live" && L);
+  box.className = show ? "show" : "";
+  if (!show || !L) return;
+  const tilt = Math.max(Math.abs(L.roll_deg), Math.abs(L.pitch_deg)), bar = $("#tiltbar");
+  bar.style.width = Math.min(100, tilt / 34.4 * 100) + "%";
+  bar.className = tilt > 30 ? "hi" : tilt > 20.6 ? "mid" : "";
+  $("#n-age").textContent = Math.round(L.suit_age_ms);
+  $("#n-fps").textContent = L.suit_fps;
+  $("#n-off").textContent = Math.round(L.off_target_deg);
+  $("#n-more").textContent = L.seconds.toFixed(1) + " s in. Speed limit stepped in on " + L.speed_limited_steps +
+    " of " + L.steps + " steps. Worst trunk gap " + Math.round(L.worst_off_target_deg) + "°.";
+  const w = $("#warn"), msgs = L.stream_lost ? ["Suit lost: " + L.stream_lost + ". Lindy went back to Walking."] : L.warnings;
+  w.textContent = msgs.join(". ");
+  w.className = msgs.length ? "show" + (L.stream_lost || tilt > 30 ? " bad" : "") : "";
+}
+
 function render(s) {
   if (!s) return;
   const r = s.robot;
@@ -149,6 +220,7 @@ function render(s) {
   go.disabled = !live && (running() || !$("#policy").value || (!s.sim && !$("#safe").checked));
   const out = $("#out");
   if (s.run && s.run.kind === "live") { out.className = "show"; out.textContent = s.run.output.split("\n").slice(-12).join("\n"); }
+  renderLive(s);
   document.querySelectorAll("#modes button").forEach(b => b.classList.toggle("cur", b.dataset.m === r.mode));
   if (!$("#modes").children.length) s.modes.forEach(m => {
     const b = document.createElement("button"); b.textContent = m[0].toUpperCase() + m.slice(1); b.dataset.m = m;

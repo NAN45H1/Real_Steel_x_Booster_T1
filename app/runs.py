@@ -19,6 +19,7 @@ TRAINING = REPO / "training"
 POLICIES = TRAINING / "policies"
 EXTERNAL = REPO / "external"
 LOGS = Path(__file__).resolve().parent / "logs"  # every run's output, one file per run
+LIVE_STATUS = LOGS / "live_status.json"  # lindy_live_run.py's live numbers (suit, tilt, safety) for the page
 KINDS = ("motion", "live", "arms")
 OUTPUT_CHARS = 20000
 
@@ -72,7 +73,8 @@ def command(kind, policy, seconds, sim, firmware=None):
             raise ValueError("live follow needs a general policy")
         venv = "sim-venv" if sim else "robot-venv"
         if not sim and old_firmware(firmware):  # lindy_live.py needs 1.7.2: our own SDK path, one press
-            return [str(_venv_python(venv)), str(TRAINING / "lindy_live_run.py"), policy] + secs + ["--go"], REPO, []
+            return ([str(_venv_python(venv)), str(TRAINING / "lindy_live_run.py"), policy] + secs
+                    + ["--go", "--status", str(LIVE_STATUS)], REPO, [])
         argv = [str(_venv_python(venv)), str(TRAINING / "lindy_live.py"), policy] + (["--sim"] if sim else []) + secs
         return argv, REPO, ["yes"]
     # arms: the suit drives Lindy's arms; in the simulator, the arm viewer
@@ -164,6 +166,14 @@ class Run:
         with self._lock:
             return {"kind": self.kind, "running": self.running, "output": self.output,
                     "code": self.proc.returncode}
+
+
+def live_status(path=LIVE_STATUS):
+    """The latest live numbers from lindy_live_run.py, or None."""
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def logs_zip(logs=LOGS):
