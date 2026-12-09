@@ -317,6 +317,11 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live_run.py"), "/p/general", "--seconds", "10", "--go",
                                     "--status", str(runs.LIVE_STATUS)])
         self.assertEqual(answers, [])
+        argv, _, answers = runs.command("live", "/p/general", 10, sim=False, firmware="v1.6.2.2", hands=True)
+        self.assertEqual(argv[1:3], [str(runs.TRAINING / "lindy_follow_hands.py"), "/p/general"])
+        self.assertEqual(argv[-4:], ["--left", runs.HANDS["left"], "--right", runs.HANDS["right"]])
+        with self.assertRaises(ValueError):
+            runs.command("live", "/p/general", 10, sim=True, hands=True)
         argv, _, answers = runs.command("live", "/p/general", None, sim=False, firmware="1.8.1.2")
         self.assertEqual(argv[1:], [str(runs.TRAINING / "lindy_live.py"), "/p/general"])
         argv, _, answers = runs.command("arms", None, None, sim=False)

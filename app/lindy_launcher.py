@@ -316,7 +316,8 @@ class Launcher:
 
     def copy_app(self, client):
         self.say("Copying our app to Lindy (code only)...")
-        tar = subprocess.run(["git", "-C", str(REPO), "archive", "HEAD", "app", "training"],
+        tar = subprocess.run(["git", "-C", str(REPO), "archive", "HEAD", "app", "training",
+                              "inspire_hand_ros2"],  # the hand drivers (Follow me with hands, arms)
                              capture_output=True, check=True, creationflags=NO_WINDOW).stdout
         sftp = client.open_sftp()
         with sftp.open("lindy_app.tar", "wb") as f:

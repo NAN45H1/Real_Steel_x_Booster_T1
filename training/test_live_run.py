@@ -41,9 +41,11 @@ class LiveRunTests(unittest.TestCase):
         (self.folder / "policy.pt").write_bytes(tl.DANCE_POLICY.read_bytes())
         lf.write_check(self.folder, "test", {"passed": True})
 
-    def run_live(self, seconds, stream_for=None):
+    def run_live(self, seconds, stream_for=None, hands=False):
         import lindy_sim2sim as sim
         import lindy_live_run as lr
+        import lindy_follow_hands as lfh
+        to = 14043 if hands else PORT   # with hands, the hands program takes the suit port and forwards
         following = threading.Event()
         stop = threading.Event()
 
@@ -52,7 +54,7 @@ class LiveRunTests(unittest.TestCase):
             i, start = 0, None
             while not stop.is_set():
                 if not following.is_set():
-                    out.sendto(tl.packet(self.stand[i % len(self.stand)]), ("127.0.0.1", PORT))
+                    out.sendto(tl.packet(self.stand[i % len(self.stand)]), ("127.0.0.1", to))
                     i += 1
                     time.sleep(1.0 / tl.rt.FPS)
                     continue
@@ -60,7 +62,7 @@ class LiveRunTests(unittest.TestCase):
                     start, i = time.monotonic(), 0
                 if i >= len(self.dance) or (stream_for is not None and time.monotonic() - start > stream_for):
                     break
-                out.sendto(tl.packet(self.dance[i]), ("127.0.0.1", PORT))
+                out.sendto(tl.packet(self.dance[i]), ("127.0.0.1", to))
                 i += 1
                 time.sleep(max(0.0, start + i / tl.rt.FPS - time.monotonic()))
             out.close()
@@ -80,9 +82,13 @@ class LiveRunTests(unittest.TestCase):
         sys.stdout = fake.Tee(real, out)
         try:
             with mock.patch.object(lr, "COUNTDOWN", 0.0), mock.patch.object(lr.LivePolicy, "reset", reset_and_go):
-                code = lr.main([str(self.folder), "--seconds", str(seconds), "--go", "--port", str(PORT),
-                                "--status", str(self.folder / "status.json")],
-                               sdk=sdk, lines=io.StringIO(""))
+                status = ["--status", str(self.folder / "status.json")]
+                if hands:
+                    code = lfh.main([str(self.folder), "--seconds", str(seconds), "--go", "--left", "fake-serial",
+                                     "--right", "fake-modbus"] + status, sdk=sdk)
+                else:
+                    code = lr.main([str(self.folder), "--seconds", str(seconds), "--go", "--port", str(PORT)] + status,
+                                   sdk=sdk, lines=io.StringIO(""))
         finally:
             sys.stdout = real
             stop.set()
@@ -163,6 +169,13 @@ class LiveRunTests(unittest.TestCase):
         self.assertLess(status["suit_age_ms"], 100)
         self.assertIsNone(status["stream_lost"])
         print("live follow: %.3f rad, most tilted %.1f deg" % (float(m.group(1)), math.degrees(world.max_tilt)))
+
+    def test_follows_with_hands_through_the_relay(self):
+        code, sdk, world, out = self.run_live(4, hands=True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sdk.modes, ["Custom", "Walking"])
+        self.assertIn("Hands: opened and stopped.", out)
+        self.assertGreater(json.loads((self.folder / "status.json").read_text())["suit_fps"], 20)  # via 14044
 
     def test_suit_stream_lost_hands_back_to_walking(self):
         code, sdk, world, out = self.run_live(20, stream_for=2.0)

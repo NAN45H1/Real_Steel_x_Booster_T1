@@ -166,7 +166,7 @@ class App:
     def policies(self):
         return runs.list_policies()
 
-    def start(self, kind, policy, seconds, confirmed):
+    def start(self, kind, policy, seconds, confirmed, hands=False):
         self._busy()
         if seconds is not None and seconds <= 0:
             raise robots.RobotError("seconds must be positive")
@@ -179,7 +179,7 @@ class App:
             raise robots.RobotError("tick the safety box first")
         try:
             firmware = None if self.sim else self.robot.state().get("version")
-            argv, cwd, answers = runs.command(kind, policy, seconds, self.sim, firmware)
+            argv, cwd, answers = runs.command(kind, policy, seconds, self.sim, firmware, hands)
         except ValueError as e:
             raise robots.RobotError(str(e))
         if kind == "live":
@@ -234,7 +234,8 @@ def make_handler(app, code):
         "/api/head": lambda b: app.head(num(b, "pitch"), num(b, "yaw")),
         "/api/action": lambda b: app.action(b["action"]),
         "/api/estop": lambda b: app.estop(),
-        "/api/run/start": lambda b: app.start(b["kind"], b.get("policy"), num(b, "seconds"), bool(b.get("confirmed"))),
+        "/api/run/start": lambda b: app.start(b["kind"], b.get("policy"), num(b, "seconds"), bool(b.get("confirmed")),
+                                                   bool(b.get("hands"))),
         "/api/run/send": lambda b: app.send(b.get("text", "")),
         "/api/run/stop": lambda b: app.stop(),
         "/api/wifi/connect": lambda b: app.wifi_connect(b["ssid"], b.get("password", "")),
