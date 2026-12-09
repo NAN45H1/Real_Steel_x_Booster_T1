@@ -120,17 +120,20 @@ def build_spec(wrist_joints):
                            mujoco.mjtGeom.mjGEOM_CYLINDER, mujoco.mjtGeom.mjGEOM_MESH)
     q_y = [0.7071068, 0.7071068, 0, 0]     # a cylinder's / capsule's z axis -> the forearm (y)
 
+    def size3(size):  # MuJoCo 3.3's MjSpec wants all 3 size values; unused ones are 0
+        return list(size) + [0.0] * (3 - len(size))
+
     def visual(body, mesh, pos, quat=(1, 0, 0, 0), rgba=white):
         body.add_geom(type=MESH, meshname="lindy_" + mesh, pos=pos, quat=list(quat), rgba=rgba,
                       contype=0, conaffinity=0, group=1, density=0, mass=0)
 
     def mass_geom(body, kind, size, pos, mass, quat=(1, 0, 0, 0)):
         """Invisible solid that carries a piece's mass and inertia (MuJoCo sums them into the body)."""
-        body.add_geom(type=kind, size=size, pos=pos, quat=list(quat), mass=mass, contype=0, conaffinity=0,
+        body.add_geom(type=kind, size=size3(size), pos=pos, quat=list(quat), mass=mass, contype=0, conaffinity=0,
                       group=3, rgba=[0, 0, 0, 0])
 
     def collider(body, kind, size, pos, quat=(1, 0, 0, 0), fromto=None):
-        g = body.add_geom(type=kind, size=size, pos=pos, quat=list(quat), density=0, mass=0,
+        g = body.add_geom(type=kind, size=size3(size), pos=pos, quat=list(quat), density=0, mass=0,
                           contype=1, conaffinity=1, group=3, rgba=[0.4, 0.4, 0.4, 0])
         if fromto is not None:
             g.fromto = fromto
@@ -151,7 +154,7 @@ def build_spec(wrist_joints):
 
         y0, L = a["tube_start"], a["tube_length"]
         visual(mount, "43_i_35", [0, y0, 0])
-        mount.add_geom(type=CYL, size=[0.024, (y0 - 0.012) / 2], pos=[0, 0.012 + (y0 - 0.012) / 2, 0], quat=q_y,
+        mount.add_geom(type=CYL, size=[0.024, (y0 - 0.012) / 2, 0], pos=[0, 0.012 + (y0 - 0.012) / 2, 0], quat=q_y,
                        rgba=black, contype=0, conaffinity=0, group=1, density=0, mass=0)   # adapter to the elbow
         mass_geom(mount, CYL, [0.026, 0.0275], [0, y0 + L - 0.0275, 0], m["big_motor"] + m["43_i_35"], q_y)
         collider(mount, CYL, [0.029, L / 2 + 0.01], [0, y0 + L / 2 - 0.01, 0], q_y)
@@ -186,7 +189,7 @@ def build_spec(wrist_joints):
         # hand is the left's mirror image.
         hp, hf, hw, ht = a["hand_palm"], a["hand_finger"], a["hand_width"], a["hand_thickness"]
         hand = pitch.add_body(name=side + "_inspire_hand", pos=[0, ym, 0.004], quat=q_side)
-        hand.add_geom(type=CYL, size=[0.024, 0.008], pos=[0, s * 0.008, 0], quat=q_y, rgba=grey,
+        hand.add_geom(type=CYL, size=[0.024, 0.008, 0], pos=[0, s * 0.008, 0], quat=q_y, rgba=grey,
                       contype=0, conaffinity=0, group=1, density=0, mass=0)              # round base
         hand.add_geom(type=BOX, size=[ht / 2, (hp - 0.016) / 2, hw / 2], pos=[0, s * (0.016 + (hp - 0.016) / 2), 0],
                       rgba=white, contype=1, conaffinity=1, group=1, density=0, mass=0)  # palm
