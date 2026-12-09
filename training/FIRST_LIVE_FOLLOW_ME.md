@@ -12,9 +12,12 @@ else. The suit operator can't watch Lindy's feet and hold a stop at the same tim
       firmware (1.6.2.2) through Booster's motor SDK, with `live_safety.py`'s filter. Use it, not `lindy_live.py`.
 - [x] **Code on main.** `live_safety.py`, `lindy_follow.py` and `lindy_live_run.py` are on main (2026-12-09).
       Copy them to Lindy with the launcher (step C3).
-- [ ] **Suit can stream.** Rokoko Studio must allow livestream (a Creator / paid seat; the Member role blocks it).
-- [ ] **Arms match the policy.** `general` is trained with the custom wrist and hand on **both** arms. Run it
-      only if Lindy's arms match. Otherwise use the stock-arm policy once it passes its checks.
+- [ ] **Suit streams without Studio.** No paid seat needed: on the laptop run Rokoko's `rokoko-sdk` driver,
+      then `python training/rokoko_sdk_stream.py --height <your height, m> --to <Lindy IP>:14043`. Test it once
+      first in the sim rehearsal below (leave out `--to`; it sends to this laptop): its sensor-to-body mapping has not been checked on the real suit yet.
+- [ ] **Arms match the policy.** Use a policy that passed its checks for Lindy's arms as they are on the day
+      (stock, left custom, or both custom). The old `general` (it133,750) is for both arms custom only.
+- [ ] **Hands off.** The Inspire hands are not wired yet, so use plain Follow me, not "Hands too".
 - [ ] **Policy checked.** Copy `general` from the private `lindy-policies` repo to
       `training/policies/general` on the laptop. Run
       `python training/lindy_follow.py take training/policies/general <a take it never trained on>`, then
@@ -29,7 +32,7 @@ else. The suit operator can't watch Lindy's feet and hold a stop at the same tim
 2. Gantry: the strap takes Lindy's weight if the knees buckle. The feet still rest flat on the floor. Nothing
    within arm's reach of Lindy, including people.
 3. Battery charged. Lindy's own emergency stop button released (while pressed, every joint reads 0).
-4. Laptop: Rokoko Studio → Custom stream, JSON, to **Lindy's IP**, port **14043**.
+4. Laptop: `rokoko-sdk` driver running, then `rokoko_sdk_stream.py --height <m> --to <Lindy IP>:14043`.
 5. A phone films Lindy from the side, feet in frame, for every run.
 
 ## C. Pre-checks, in order (each one passes before the next)
@@ -41,7 +44,7 @@ else. The suit operator can't watch Lindy's feet and hold a stop at the same tim
    `scp -r training/policies/general booster@<Lindy IP>:~/lindy/training/policies/`
 4. In a terminal on Lindy: `python3 training/lindy_sdk_deploy.py --hold-only 5`. Lindy reaches the prepare
    pose and comes back. No buzzing, no knocking.
-5. Suit calibrated in Studio, actor streaming, hands visible in Studio.
+5. Suit streaming: the streamer's two calibration poses done, and the app's Check suit shows frames arriving.
 
 ## D. The runs (stop the ladder at the first failure)
 
