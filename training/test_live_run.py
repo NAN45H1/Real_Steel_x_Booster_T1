@@ -74,7 +74,8 @@ class LiveRunTests(unittest.TestCase):
             following.set()
 
         sdk = fake.FakeSdk(())
-        sdk.world = fake.World(sim.load_task(ghost=False), None)  # make_task would wrap the shared task cfg
+        sdk.world = fake.World(sim.load_task(ghost=False), None)
+        self.last_sdk = sdk  # make_task would wrap the shared task cfg
         sender = threading.Thread(target=send, daemon=True)
         sender.start()
         out = io.StringIO()
@@ -177,12 +178,68 @@ class LiveRunTests(unittest.TestCase):
         self.assertIn("Hands: opened and stopped.", out)
         self.assertGreater(json.loads((self.folder / "status.json").read_text())["suit_fps"], 20)  # via 14044
 
+    def test_error_mid_run_still_hands_back(self):
+        """Any error while Lindy follows (here: the app that started the run closed, so print() fails) must hand
+        Lindy back, not leave it in Custom mode with no commands (lindy_rehearsal.py app_dies, 2026-12-10)."""
+        import lindy_live_run as lr
+        step = lr.LivePolicy.step
+
+        def failing(policy, *a):
+            if policy.frame == 100:
+                raise OSError(5, "Input/output error")
+            return step(policy, *a)
+        with mock.patch.object(lr.LivePolicy, "step", failing):
+            with self.assertRaises(OSError):
+                self.run_live(6)
+        self.assertEqual(self.last_sdk.modes, ["Custom", "Walking"])
+
     def test_suit_stream_lost_hands_back_to_walking(self):
         code, sdk, world, out = self.run_live(20, stream_for=2.0)
         self.assertIn("Suit stream lost", out)
         self.assertIn("no suit frame", json.loads((self.folder / "status.json").read_text())["stream_lost"])
         self.assertEqual(sdk.modes, ["Custom", "Walking"])
         self.assertLess(world.max_tilt, math.radians(30))
+
+
+@unittest.skipUnless(tl.READY, "run inside external/sim-venv after setup_env.py sim")
+class TolerantStreamTests(unittest.TestCase):
+    """Stray or broken packets on the suit port are skipped, never decoded into the retargeter."""
+
+    def test_skips_bad_packets_then_reports_lost(self):
+        import lindy_live_run as lr
+        port = PORT + 7
+        suit = lr._suit_stream_class()(port, None)
+        out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        bones = {b: (0.1, 0.2, 0.3) for b in tl.rt.BONES}
+        try:
+            out.sendto(tl.packet(bones), ("127.0.0.1", port))
+            time.sleep(0.05)
+            self.assertEqual(suit.poll(), bones)
+            nan = dict(bones, spine=(float("nan"), 0.0, 0.0))
+            for bad in (b"\x8b\x00not json", tl.packet(bones)[:40], tl.packet(nan),
+                        json.dumps({"scene": {"actors": [{"name": "gloves", "body": {}}]}}).encode()):
+                out.sendto(bad, ("127.0.0.1", port))
+                time.sleep(0.02)
+                self.assertIsNone(suit.poll())
+            self.assertEqual(suit.skipped, 4)
+            time.sleep(0.3)
+            with self.assertRaises(tl.live_suit.StreamLost):
+                suit.poll()
+        finally:
+            out.close()
+            suit.close()
+
+    def test_output_that_went_away_does_not_raise(self):
+        import lindy_live_run as lr
+
+        class Gone:
+            def write(self, t):
+                raise OSError(5, "Input/output error")
+
+            def flush(self):
+                raise OSError(5, "Input/output error")
+        safe = lr.SafeOutput(Gone())
+        print("Lindy is still followed", file=safe, flush=True)
 
 
 if __name__ == "__main__":

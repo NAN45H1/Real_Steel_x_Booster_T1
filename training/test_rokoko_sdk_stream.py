@@ -221,6 +221,34 @@ class Rgmp(unittest.TestCase):
         reader.close()
         server.close()
 
+    def test_bad_sensor_reading_is_replaced_by_the_last_good_one(self):
+        suit = FakeSuit(4)
+        good, later = suit.frame(), suit.frame(ARMS_FORWARD)
+        broken = dict(later, left_lower_arm_sensor=np.full(4, np.nan), left_upper_arm_sensor=np.zeros(4))
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+
+        def driver():
+            conn, _ = server.accept()
+            conn.sendall(frame(sdk.STREAM_DEFINITION, json.dumps(definition(5, "Smartsuit Pro II", ALL_SENSORS)).encode()))
+            conn.sendall(data(5, 1, ALL_SENSORS, dict(good, head_sensor=np.full(4, np.nan))))  # nothing good yet: skipped
+            conn.sendall(data(5, 2, ALL_SENSORS, good))
+            conn.sendall(data(5, 3, ALL_SENSORS, broken))
+            conn.close()
+
+        threading.Thread(target=driver, daemon=True).start()
+        reader = sdk.SuitReader(*server.getsockname())
+        first = reader.next()
+        np.testing.assert_allclose(first["head_sensor"], good["head_sensor"], atol=1e-6)
+        second = reader.next()
+        np.testing.assert_allclose(second["left_lower_arm_sensor"], good["left_lower_arm_sensor"], atol=1e-6)
+        np.testing.assert_allclose(second["left_upper_arm_sensor"], good["left_upper_arm_sensor"], atol=1e-6)
+        np.testing.assert_allclose(second["right_upper_arm_sensor"], later["right_upper_arm_sensor"], atol=1e-6)
+        self.assertEqual(reader.bad, 2)
+        reader.close()
+        server.close()
+
 
 if __name__ == "__main__":
     unittest.main()
