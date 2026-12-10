@@ -12,6 +12,9 @@ What happens:
   2. Calibration: stand still and straight, feet flat, facing where Lindy faces. Enter, or with --go a 3 s countdown.
   3. x (or --go): Custom mode, Lindy goes to the prepare pose. r (or --go, after 1 s): Lindy follows you.
   4. --seconds reached, Ctrl-C, or the suit stream lost for 0.25 s: Lindy goes back to Walking.
+A suit packet that can't be read (not JSON, numbers that aren't numbers) is skipped like a missing frame. If
+the app (or terminal) that started this program closes, its Stop button is gone: Lindy goes back to Walking
+as when the suit is lost. Any other error mid-run also hands Lindy back before the program ends.
 Safety is lindy_sdk_deploy.py's Runner (tilt / lost robot state / wrong robot -> Damping at once) and
 live_safety.py's filter on every target (joint limits and the 40 rad/s speed limit the policy was trained with). Lindy in the gantry, remote in hand, nobody within reach.
 """
@@ -32,6 +35,7 @@ import lindy_run as run
 import lindy_sdk_deploy as sdkdep
 
 COUNTDOWN = 3.0  # s, with --go, before calibrating
+parent_pid = os.getppid  # the app's (or shell's) process; when it changes, the app has closed (Linux, as on Lindy)
 STATUS_EVERY = 10  # policy steps (0.2 s) between --status writes
 
 
@@ -80,6 +84,68 @@ class Status:
         os.replace(tmp, self.path)
 
 
+class SafeOutput:
+    """stdout / stderr that never raise: when the app that started this program closes, its terminal goes away
+    and print() would raise mid-run, before Lindy is handed back (found in lindy_rehearsal.py, 2026-12-10)."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def write(self, text):
+        try:
+            return self.inner.write(text)
+        except (OSError, ValueError):
+            return len(text)
+
+    def flush(self):
+        try:
+            self.inner.flush()
+        except (OSError, ValueError):
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def _suit_stream_class():
+    import live_suit
+
+    class TolerantSuitStream(live_suit.SuitStream):
+        """live_suit's stream, but a packet that can't be read, has no actor with every bone, or has a coordinate
+        that isn't a finite number counts as no frame: one stray or broken packet must not end the run or reach
+        the retargeter. StreamLost still comes after MAX_GAP without a good frame."""
+        skipped = 0
+
+        def poll(self):
+            packet = None
+            try:
+                while True:
+                    packet, _ = self.sock.recvfrom(1 << 17)
+            except (BlockingIOError, ConnectionResetError):
+                pass
+            bones = None if packet is None else self._read(packet)
+            if bones is None:
+                if packet is not None:
+                    self.skipped += 1
+                gap = time.monotonic() - self.last_time
+                if gap > live_suit.MAX_GAP:
+                    raise live_suit.StreamLost("no %ssuit frame for %.2f s" % ("good " if self.skipped else "", gap))
+                return None
+            self.last_time = time.monotonic()
+            return bones
+
+        def _read(self, packet):
+            rt = live_suit.rt
+            try:
+                _, body = rt.find_actor(rt.decode(packet), self.actor)
+                bones = {b: tuple(float(body[b]["position"][k]) for k in "xyz") for b in rt.BONES}
+            except Exception:   # not JSON (rt.decode then tries lz4, which may not be installed), no such actor, ...
+                return None
+            return bones if np.all(np.isfinite(list(bones.values()))) else None
+
+    return TolerantSuitStream
+
+
 class LivePolicy(run.MimicPolicy):
     """lindy_run's MimicPolicy with the target taken from the suit, live, instead of a motion file. The same
     observation, action scaling and joint limits; the command is lindy_live.py's (live_suit.py)."""
@@ -93,7 +159,7 @@ class LivePolicy(run.MimicPolicy):
         self.default = torch.tensor(run.DEFAULT_POS, dtype=torch.float32)
         lo, hi = dep.limit_bounds()
         self.lo, self.hi = torch.tensor(lo), torch.tensor(hi)
-        self.suit = live_suit.SuitStream(port, actor)
+        self.suit = _suit_stream_class()(port, actor)
         self.retarget = live_suit.LiveRetargeter(calibration)
         # LiveTarget maps MuJoCo's joint order (= the real one) to the policy's
         self.target = live_suit.LiveTarget(run.REAL2SIM, run.POLICY_DT)
@@ -105,6 +171,7 @@ class LivePolicy(run.MimicPolicy):
         self.safe = live_safety.SafetyFilter(lo, hi, run.STIFFNESS, run.EFFORT, run.POLICY_DT)
         self.status = None if status is None else Status(status)
         self.suit_at = time.monotonic()
+        self.parent = parent_pid()
 
     @property
     def done(self):
@@ -112,7 +179,10 @@ class LivePolicy(run.MimicPolicy):
 
     def _update(self, bones):
         import torch
-        joints, speed, trunk = self.target(self.retarget(bones))
+        q = self.retarget(bones)
+        if not np.all(np.isfinite(q)):   # the retargeter starts each frame from the last: it can't recover
+            raise self.live_suit.StreamLost("the retargeter lost the pose")
+        joints, speed, trunk = self.target(q)
         self.suit_at = time.monotonic()
         if self.status is not None:
             self.status.suit_frame(self.suit_at)
@@ -151,7 +221,11 @@ class LivePolicy(run.MimicPolicy):
             self.frame += 1
             return self.last_targets
         try:
+            if parent_pid() != self.parent:
+                raise self.live_suit.StreamLost("the app that started this run closed")
             targets = super().step(q, dq, rpy, gyro)
+            if not torch.isfinite(targets).all():
+                raise self.live_suit.StreamLost("the policy gave a target that is not a number")
             self.last_targets = torch.tensor(self.safe(targets.numpy(), q), dtype=torch.float32)
             if self.status is not None:
                 self._report(rpy, bool((self.last_targets - targets).abs().max() > 1e-6))
@@ -185,7 +259,7 @@ def calibrate(port, actor, lines, go):
     else:
         print("Press Enter when ready: ", end="", flush=True)
         lines.readline()
-    stream = live_suit.SuitStream(port, actor)
+    stream = _suit_stream_class()(port, actor)
     try:
         calibration = stream.calibrate()
     finally:
@@ -220,6 +294,7 @@ def main(argv=None, sdk=None, lines=None):
     if args.seconds is not None and args.seconds <= 0:
         ap.error("--seconds must be positive")
     lines = lines or sys.stdin
+    sys.stdout, sys.stderr = SafeOutput(sys.stdout), SafeOutput(sys.stderr)
 
     if sdk is None and Path(sys.prefix).resolve() != dep.ROBOT_VENV.resolve():
         py = dep.sim.venv_python(dep.ROBOT_VENV)
@@ -260,7 +335,13 @@ def main(argv=None, sdk=None, lines=None):
         policy.model(torch.zeros(1, 2 * 23 + 6 + 3 + 3 * 23))  # first call is slow: not in Custom mode
         runner = sdkdep.Runner(lindy, controller, lines, None, args.go)
         signal.signal(signal.SIGINT, signal.default_int_handler)
-        code = runner.run()
+        try:
+            code = runner.run()
+        except Exception as e:
+            print("\nERROR while Lindy follows: %s: %s. Handing Lindy back." % (type(e).__name__, e), flush=True)
+            if runner.armed:
+                runner._finish()
+            raise
         if policy.stream_lost:
             print("stopped: suit stream lost (%s)" % policy.stream_lost, flush=True)
         return code

@@ -121,6 +121,24 @@ class SuitReader:
     def __init__(self, host=DRIVER_HOST, port=DRIVER_PORT):
         self.sock = socket.create_connection((host, port), timeout=5.0)
         self.devices = {}
+        self.good = {}      # last usable quaternion of each sensor
+        self.bad = 0        # sensor readings replaced by the last usable one
+
+    def _usable(self, quats):
+        """A reading that isn't a rotation (not finite, or far from unit length) is replaced by that sensor's
+        last usable one: one bad sample from one sensor must not stop the stream (it made the solver's SVD
+        fail, 2026-12-10). With no usable reading yet, the frame is skipped."""
+        out = {}
+        for s, q in quats.items():
+            n = np.linalg.norm(q) if np.all(np.isfinite(q)) else 0.0
+            if 0.5 < n < 1.5:
+                self.good[s] = out[s] = q
+            elif s in self.good:
+                self.bad += 1
+                out[s] = self.good[s]
+            else:
+                return None
+        return out
 
     def next(self):
         """Blocks until the suit's next data frame; returns {sensor: quaternion x y z w (in LTP_NED)}."""
@@ -133,7 +151,9 @@ class SuitReader:
             elif kind == DATA_FRAME:
                 device = self.devices[struct.unpack_from("<I", payload, 0)[0]]
                 if "Smartsuit" in device.device_type:
-                    return device.orientations(payload)
+                    quats = self._usable(device.orientations(payload))
+                    if quats is not None:
+                        return quats
             elif kind == DEVICE_DISCONNECT:
                 device = self.devices.pop(struct.unpack("<I", payload)[0], None)
                 if device is not None and "Smartsuit" in device.device_type:
@@ -299,7 +319,8 @@ def main(argv=None):
             out.sendto(studio_packet(solver(reader.next()), args.actor), (out_host, int(out_port)))
             n += 1
             if time.monotonic() - last > 5.0:
-                print("  %.0f frames/s" % (n / (time.monotonic() - last)), flush=True)
+                print("  %.0f frames/s%s" % (n / (time.monotonic() - last), ", %d bad sensor readings replaced by "
+                      "the last good one so far" % reader.bad if reader.bad else ""), flush=True)
                 n, last = 0, time.monotonic()
     except KeyboardInterrupt:
         pass

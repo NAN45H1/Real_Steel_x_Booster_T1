@@ -23,6 +23,10 @@ else. The suit operator can't watch Lindy's feet and hold a stop at the same tim
       `python training/lindy_follow.py take training/policies/general <a take it never trained on>`, then
       `python training/lindy_safety_check.py training/policies/general <take>`. Both pass, so
       `follow_check.json` exists. Never commit the weights to this public repo.
+- [x] **Software rehearsal (2026-12-10).** `training/lindy_rehearsal.py` runs the app's exact path (SDK
+      streamer, Wi-Fi, `lindy_live_run.py --go`) in MuJoCo with 18 kinds of failure on purpose: suit dropouts,
+      lag, bad sensor samples, stray packets, operator falling, app Stop, app closing. All end the way they
+      should. Rerun it after any change to the live path.
 - [ ] **Rehearsal in sim.** `python training/lindy_live.py training/policies/general --sim --seconds 10` with
       the real suit. Do the exact moves you plan for the robot, 3 times, no safety stops.
 
