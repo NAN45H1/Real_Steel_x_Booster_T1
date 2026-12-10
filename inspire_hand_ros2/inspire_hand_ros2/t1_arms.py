@@ -166,30 +166,41 @@ def solve_left_arm(u, f, prev=LEFT_REST, limits=LEFT_LIMITS):
     for roll_sign in (-1.0, 1.0):
         roll = roll_sign * math.acos(clamp(u[1], -1.0, 1.0))
         sr = math.sin(roll)
-        pitch = math.atan2(u[0] / sr, u[2] / sr) if abs(sr) > 1e-6 else prev[0]
-        pitch = _blend(prev[0], pitch, sr)
+        target_pitch = math.atan2(u[0] / sr, u[2] / sr) if abs(sr) > 1e-6 else prev[0]
+        pitch = _blend(prev[0], target_pitch, sr)
         # forearm in the upper arm's frame: (-sin(elbow) cos(twist), cos(elbow), sin(elbow) sin(twist))
         fl = rot_x(-roll, rot_y(-pitch, f))
         for elbow_sign in (-1.0, 1.0):
             elbow = elbow_sign * math.acos(clamp(fl[1], -1.0, 1.0))
             se = math.sin(elbow)
-            twist = math.atan2(fl[2] / se, -fl[0] / se) if abs(se) > 1e-6 else prev[2]
-            twist = _blend(prev[2], twist, se)
-            candidates.append((pitch, roll, twist, elbow))
+            target_twist = math.atan2(fl[2] / se, -fl[0] / se) if abs(se) > 1e-6 else prev[2]
+            twist = _blend(prev[2], target_twist, se)
+            # Each branch is judged by where it is heading (target), not by its blended first step: near the
+            # singularity the blend moves pitch only a little per frame, so a branch whose pitch is far away
+            # looked cheap and was then followed all the way round, e.g. an arm held out sideways from rest
+            # walked the left shoulder to pitch -pi (turned round), where it stayed once the arm came down.
+            candidates.append(((pitch, roll, twist, elbow), (target_pitch, roll, target_twist, elbow)))
     best, best_cost = None, None
-    for c in candidates:
-        fitted, past = [], 0.0
-        for i, (a, lim) in enumerate(zip(c, limits)):
-            inside = _fit(a, lim, prev[i])
-            if inside is None:   # the nearest equivalent angle to the limits, clamped; pay for how far past
-                raw = min((a + 2 * math.pi * k for k in (-1, 0, 1)), key=lambda x: abs(x - clamp(x, *lim)))
-                inside = clamp(raw, *lim)
-                past += (raw - inside) ** 2
-            fitted.append(inside)
-        cost = sum((a - p) ** 2 for a, p in zip(fitted, prev)) + OUT_OF_LIMITS * past
+    for c, target in candidates:
+        fitted, cost = [], 0.0
+        for i, (a, t, lim) in enumerate(zip(c, target, limits)):
+            fitted.append(_fit_clamped(a, lim, prev[i])[0])
+            t_in, t_past = _fit_clamped(t, lim, prev[i])
+            cost += (t_in - prev[i]) ** 2 + OUT_OF_LIMITS * t_past
         if best_cost is None or cost < best_cost:
             best, best_cost = tuple(fitted), cost
     return best
+
+
+def _fit_clamped(angle, lim, prev):
+    """(angle +/- 2pi inside lim nearest prev, 0) or, if none fits, (the nearest equivalent clamped into lim,
+    how far past the limit squared)."""
+    inside = _fit(angle, lim, prev)
+    if inside is not None:
+        return inside, 0.0
+    raw = min((angle + 2 * math.pi * k for k in (-1, 0, 1)), key=lambda x: abs(x - clamp(x, *lim)))
+    inside = clamp(raw, *lim)
+    return inside, (raw - inside) ** 2
 
 
 def solve_arm(side, u, f, prev=None):

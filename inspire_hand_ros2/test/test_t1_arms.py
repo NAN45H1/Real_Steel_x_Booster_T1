@@ -122,6 +122,19 @@ class KinematicsTests(unittest.TestCase):
             self.assertLess(abs(q[0]), 1.0, (side, q))
             self.assertLess(sign * q[1], 0.0, (side, q))
 
+    def test_arm_held_out_sideways_from_rest_does_not_walk_the_shoulder_round(self):
+        # arm straight out to the side (near the pitch singularity), held for 2 s at 50 fps, then lowered:
+        # the shoulder must stay on the natural branch (pitch near 0), not drift to pitch -pi and stay there
+        for side, sign in (("left", 1.0), ("right", -1.0)):
+            q = None
+            for _ in range(100):
+                q = solve_arm(side, (0.07, sign * 0.98, 0.16), (0.21, sign * 0.9, 0.38), q)
+            for k in range(1, 51):
+                a = math.radians(80) * k / 50   # lower the arm to the side
+                u = (0.0, sign * math.cos(a), -math.sin(a))
+                q = solve_arm(side, u, u, q)
+            self.assertLess(abs(q[0]), 1.0, (side, q))
+
     def test_unreachable_is_clamped_not_crashing(self):
         # behind the back and across: outside the T1's range, must come back inside the limits
         q = solve_arm("left", (-0.7, -0.7, 0.1), (0.0, -1.0, 0.0))
