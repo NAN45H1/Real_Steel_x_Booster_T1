@@ -14,6 +14,12 @@ the same day. Recording uses the Studio-free route (Rokoko Device SDK + `rokoko_
 
    Ctrl+C ends the take. Use the names below; the folder is created for you.
 
+### Or: record in Rokoko Studio and export
+
+Export each take with **Skeleton options = HumanIK**, format **BVH**, named as below, then turn them into takes:
+
+    python training/studio_bvh_to_take.py exports/*.bvh --out takes/mike
+
 ## Every take
 
 - **Start standing still and straight, feet flat, arms down, for 2 seconds.** (The live retargeter
