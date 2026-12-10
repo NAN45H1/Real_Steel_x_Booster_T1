@@ -25,6 +25,7 @@ motion CSV ──► motion .npz ──► train (hours) ──► export ──
 | `lindy_live.py` | laptop (`--sim`) / Lindy | A general policy follows your suit live, in MuJoCo or on the robot. See [section 1c](#1c-a-general-policy-that-follows-you). |
 | `rokoko_sdk_stream.py` | laptop | Suit -> the same stream as Studio's, through Rokoko's Device SDK: no Studio seat needed ([section 4](#streaming-without-rokoko-studio-device-sdk)). |
 | `lindy_deploy.py` | Lindy | Runs a checked policy on the real robot through booster_deploy. See [section 4](#4-on-lindy). |
+| `lindy_shake_guard.py` / `lindy_shake_log.py` | Lindy | Beside Booster's app: Damping when Lindy shakes while held at a lean (strap, hand); the log records joints and tilt (listen-only) to find the shaking. |
 
 **What this is and isn't.** BeyondMimic trains **one policy per motion**: the T1 dance, a punch combo, and so on. It is the first real step: the same Isaac Lab setup, robot model, motor limits, MuJoCo check and deploy path are what the live "Real Steel" shadowing needs. Live shadowing itself needs a general tracker trained on thousands of motions. That is the next stage, and it builds on this.
 
