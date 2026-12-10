@@ -221,7 +221,9 @@ Add `--dry-run` to any `lindy_train.py` command to see exactly what it would run
 
 ## 2a. Check the T1 model before Isaac Lab training (stock arms)
 
-Booster's `T1_23dof.urdf` and `.xml` agree with each other (masses, joint ranges, efforts). Against the T1
+Booster's `T1_23dof.urdf` and `.xml` agree on masses, joint ranges and efforts, but **the URDF has no collision for
+the hand ball** (the MJCF's 31 mm sphere at the end of each stock forearm). Isaac Lab loads the URDF, so there the
+ball passes through objects; `fix` adds the sphere. Against the T1
 datasheet the URDF's hip yaw is about 3 deg wider (-61.7..60.8 vs +-58) and its knee stops at 0 instead of -11 deg;
 `t1_model.py check` lists these. Weigh what you can and put it in `training/t1_measured.json` (null keeps Booster's
 value), then:

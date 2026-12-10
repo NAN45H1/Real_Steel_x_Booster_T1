@@ -13,6 +13,9 @@ our T1 has. Measured values go in training/t1_measured.json (null = not measured
   2. total_mass: whatever the whole robot weighs beyond the links' sum goes into the trunk (battery, cables, shell),
      inertia scaled the same way. It stops if the trunk would change by more than TRUNK_MAX_CHANGE.
   3. joint_limits_deg: each measured joint gets that range (both files).
+  4. The hand balls: Booster's MJCF has a 31 mm collision sphere at the end of each stock forearm, its URDF does
+     not (only the forearm cylinder, which ends 31 mm short of it). Isaac Lab loads the URDF, so without this the
+     ball can't touch anything there. `fix` adds the MJCF's sphere to the URDF.
 """
 import argparse
 import json
@@ -31,7 +34,8 @@ MEASURED = Path(__file__).resolve().parent / "t1_measured.json"
 
 MASS_TOL = 1e-3          # kg
 LIMIT_TOL_DEG = 2.0      # deg: datasheet ranges are rounded to whole degrees
-TRUNK_MAX_CHANGE = 0.3   # fraction of the trunk's mass; more than that means a wrong measurement, not a fix
+TRUNK_MAX_CHANGE = 0.3
+BALL_LINKS = ("left_elbow_yaw_link", "right_elbow_yaw_link")   # fraction of the trunk's mass; more than that means a wrong measurement, not a fix
 
 # Booster T1 datasheet (developer edition, as published by the reseller QuakeLogic:
 # https://quakelogic.net/datasheets/QL-Booster-T1-Humanoid-Robot-for-Developers.pdf), joint ranges in degrees.
@@ -87,6 +91,22 @@ def load_measured(path: Path) -> dict:
     return m
 
 
+def mjcf_spheres(root: ET.Element, body: str) -> list[tuple[tuple[float, float, float], float]]:
+    """(position in the body frame, radius) of every sphere collision geom of a body (MJCF's default geom is a sphere)."""
+    b = next(x for x in root.iter("body") if x.get("name") == body)
+    out = []
+    for g in b.findall("geom"):
+        if g.get("type", "sphere") == "sphere" and g.get("contype") != "0":
+            pos = tuple(float(x) for x in g.get("pos", "0 0 0").split())
+            out.append((pos, float(g.get("size").split()[0])))
+    return out
+
+
+def urdf_has_sphere(root: ET.Element, link: str) -> bool:
+    l = next(x for x in root.iter("link") if x.get("name") == link)
+    return any(c.find("geometry/sphere") is not None for c in l.findall("collision"))
+
+
 def check(urdf: ET.Element, mjcf: ET.Element, measured: dict) -> list[str]:
     """Every disagreement between the URDF, the MJCF, the datasheet and our measurements, one line each."""
     problems = []
@@ -102,6 +122,9 @@ def check(urdf: ET.Element, mjcf: ET.Element, measured: dict) -> list[str]:
     for name in sorted(set(ul) & set(ml)):
         if any(abs(a - b) > math.radians(0.1) for a, b in zip(ul[name], ml[name])):
             problems.append("range %s: URDF %s, MJCF %s rad" % (name, _r(ul[name]), _r(ml[name])))
+    for link in BALL_LINKS:
+        if mjcf_spheres(mjcf, link) and not urdf_has_sphere(urdf, link):
+            problems.append("collision %s: MJCF has the hand ball %s, URDF does not" % (link, mjcf_spheres(mjcf, link)))
     for name, (lo, hi) in DATASHEET_DEG.items():
         if name not in ul:
             raise KeyError("datasheet joint %s is not in the URDF" % name)
@@ -179,6 +202,21 @@ def fix_urdf(root: ET.Element, masses: dict[str, float], limits: dict[str, Limit
             joint.find("limit").set("upper", repr(hi))
 
 
+def add_balls(urdf: ET.Element, mjcf: ET.Element) -> None:
+    """Copy the MJCF's hand-ball spheres into the URDF links that lack them."""
+    for link in BALL_LINKS:
+        if urdf_has_sphere(urdf, link):
+            continue
+        spheres = mjcf_spheres(mjcf, link)
+        if len(spheres) != 1:
+            raise ValueError("expected one ball sphere on %s in the MJCF, found %d" % (link, len(spheres)))
+        (x, y, z), radius = spheres[0]
+        l = next(e for e in urdf.iter("link") if e.get("name") == link)
+        col = ET.SubElement(l, "collision")
+        ET.SubElement(col, "origin", xyz="%r %r %r" % (x, y, z), rpy="0 0 0")
+        ET.SubElement(ET.SubElement(col, "geometry"), "sphere", radius=repr(radius))
+
+
 def fix_mjcf(root: ET.Element, masses: dict[str, float], limits: dict[str, Limit]) -> None:
     for body in root.iter("body"):
         if body.get("name") in masses:
@@ -215,6 +253,7 @@ def main() -> None:
         return
     masses, limits = new_masses(urdf_tree.getroot(), measured), new_limits(urdf_tree.getroot(), measured)
     fix_urdf(urdf_tree.getroot(), masses, limits)
+    add_balls(urdf_tree.getroot(), mjcf_tree.getroot())
     fix_mjcf(mjcf_tree.getroot(), masses, limits)
     urdf_tree.write(CHECKED_URDF, xml_declaration=True, encoding="utf-8")
     mjcf_tree.write(CHECKED_MJCF, encoding="utf-8")

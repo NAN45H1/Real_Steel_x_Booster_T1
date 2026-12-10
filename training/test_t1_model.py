@@ -59,6 +59,17 @@ class T1Model(unittest.TestCase):
         with self.assertRaises(KeyError):
             t1.new_limits(self.urdf, dict(NOTHING, joint_limits_deg={"left_wrist": [-1, 1]}))
 
+    def test_balls_are_added_to_the_urdf(self):
+        self.assertFalse(t1.urdf_has_sphere(self.urdf, "left_elbow_yaw_link"))
+        t1.add_balls(self.urdf, self.mjcf)
+        for link, y in (("left_elbow_yaw_link", 0.216), ("right_elbow_yaw_link", -0.216)):
+            l = next(e for e in self.urdf.iter("link") if e.get("name") == link)
+            col = [c for c in l.findall("collision") if c.find("geometry/sphere") is not None]
+            self.assertEqual(len(col), 1)
+            self.assertAlmostEqual(float(col[0].find("geometry/sphere").get("radius")), 0.031)
+            self.assertAlmostEqual(float(col[0].find("origin").get("xyz").split()[1]), y)
+        self.assertFalse(any("hand ball" in p for p in t1.check(self.urdf, self.mjcf, NOTHING)))
+
     def test_check_finds_a_weighed_difference(self):
         problems = t1.check(self.urdf, self.mjcf, dict(NOTHING, link_mass={"left_elbow_yaw_link": 0.5}))
         self.assertTrue(any("left_elbow_yaw_link" in p for p in problems))
