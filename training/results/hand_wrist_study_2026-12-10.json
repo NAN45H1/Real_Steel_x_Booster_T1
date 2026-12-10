@@ -1,0 +1,185 @@
+{
+ "policy": "policies/general",
+ "results": {
+  "still": {
+   "up": 22,
+   "lost_track": 5,
+   "runs": 23,
+   "joint_rms": 0.22866676422263338,
+   "wrist_rms": 0.05818793283296999,
+   "fell_on": [
+    "walk2_subject3_010"
+   ],
+   "moving": false,
+   "speed": 0.0,
+   "hold": 0.0,
+   "arm_kg": null
+  },
+  "light": {
+   "up": 23,
+   "lost_track": 4,
+   "runs": 23,
+   "joint_rms": 0.22923780429791862,
+   "wrist_rms": 0.022369723171156916,
+   "fell_on": [],
+   "moving": false,
+   "speed": 0.0,
+   "hold": 0.0,
+   "arm_kg": 0.329
+  },
+  "speed 1": {
+   "up": 113,
+   "lost_track": 21,
+   "runs": 115,
+   "joint_rms": 0.22730851180696052,
+   "wrist_rms": 0.0654858677592139,
+   "fell_on": [
+    "fightAndSports1_subject4_007",
+    "walk2_subject3_010"
+   ],
+   "moving": true,
+   "speed": 1.0,
+   "hold": 0.0,
+   "arm_kg": null
+  },
+  "speed 2": {
+   "up": 112,
+   "lost_track": 22,
+   "runs": 115,
+   "joint_rms": 0.22795278104663888,
+   "wrist_rms": 0.07330699006836218,
+   "fell_on": [
+    "fightAndSports1_subject4_007",
+    "walk2_subject3_010"
+   ],
+   "moving": true,
+   "speed": 2.0,
+   "hold": 0.0,
+   "arm_kg": null
+  },
+  "speed 3": {
+   "up": 111,
+   "lost_track": 22,
+   "runs": 115,
+   "joint_rms": 0.22719947293596604,
+   "wrist_rms": 0.07790334148327167,
+   "fell_on": [
+    "fightAndSports1_subject4_007",
+    "walk1_subject1_025",
+    "walk2_subject3_010"
+   ],
+   "moving": true,
+   "speed": 3.0,
+   "hold": 0.0,
+   "arm_kg": null
+  },
+  "speed 5": {
+   "up": 113,
+   "lost_track": 21,
+   "runs": 115,
+   "joint_rms": 0.2269883437714156,
+   "wrist_rms": 0.08306882084302868,
+   "fell_on": [
+    "fightAndSports1_subject4_007",
+    "walk2_subject3_010"
+   ],
+   "moving": true,
+   "speed": 5.0,
+   "hold": 0.0,
+   "arm_kg": null
+  },
+  "speed inf": {
+   "up": 111,
+   "lost_track": 22,
+   "runs": 115,
+   "joint_rms": 0.22779522149765177,
+   "wrist_rms": 0.08753595572220566,
+   "fell_on": [
+    "fightAndSports1_subject4_007",
+    "walk2_subject3_010"
+   ],
+   "moving": true,
+   "speed": Infinity,
+   "hold": 0.0,
+   "arm_kg": null
+  },
+  "hold 0 kg": {
+   "up": 111,
+   "lost_track": 22,
+   "runs": 115,
+   "joint_rms": 0.22719947293596604,
+   "wrist_rms": 0.07790334148327167,
+   "fell_on": [
+    "fightAndSports1_subject4_007",
+    "walk1_subject1_025",
+    "walk2_subject3_010"
+   ],
+   "moving": true,
+   "speed": 3.0,
+   "hold": 0.0,
+   "arm_kg": null
+  },
+  "hold 0.25 kg": {
+   "up": 113,
+   "lost_track": 21,
+   "runs": 115,
+   "joint_rms": 0.22751472132804854,
+   "wrist_rms": 0.08890874233693692,
+   "fell_on": [
+    "fightAndSports1_subject4_007",
+    "walk2_subject3_010"
+   ],
+   "moving": true,
+   "speed": 3.0,
+   "hold": 0.25,
+   "arm_kg": null
+  },
+  "hold 0.5 kg": {
+   "up": 110,
+   "lost_track": 25,
+   "runs": 115,
+   "joint_rms": 0.23029559635751298,
+   "wrist_rms": 0.10161948897937505,
+   "fell_on": [
+    "fightAndSports1_subject4_007",
+    "walk2_subject3_010"
+   ],
+   "moving": true,
+   "speed": 3.0,
+   "hold": 0.5,
+   "arm_kg": null
+  },
+  "hold 1 kg": {
+   "up": 107,
+   "lost_track": 24,
+   "runs": 115,
+   "joint_rms": 0.24210509525985308,
+   "wrist_rms": 0.1289033739381579,
+   "fell_on": [
+    "aiming2_subject3_010",
+    "fightAndSports1_subject4_007"
+   ],
+   "moving": true,
+   "speed": 3.0,
+   "hold": 1.0,
+   "arm_kg": null
+  },
+  "hold 1.5 kg": {
+   "up": 103,
+   "lost_track": 26,
+   "runs": 115,
+   "joint_rms": 0.2502804790887263,
+   "wrist_rms": 0.15105139858633268,
+   "fell_on": [
+    "aiming2_subject3_010",
+    "fightAndSports1_subject4_007",
+    "jumps1_subject5_023",
+    "run1_subject5_003"
+   ],
+   "moving": true,
+   "speed": 3.0,
+   "hold": 1.5,
+   "arm_kg": null
+  }
+ }
+}
