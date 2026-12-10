@@ -219,6 +219,24 @@ Booster ships a trained `t1_dance.pt` for the same dance, so it's the benchmark:
 
 Add `--dry-run` to any `lindy_train.py` command to see exactly what it would run. Anything after `--` goes to booster_train's `train.py`, for example `train t1_dance -- --seed 1`.
 
+## 2a. Check the T1 model before Isaac Lab training (stock arms)
+
+Booster's `T1_23dof.urdf` and `.xml` agree with each other (masses, joint ranges, efforts). Against the T1
+datasheet the URDF's hip yaw is about 3 deg wider (-61.7..60.8 vs +-58) and its knee stops at 0 instead of -11 deg;
+`t1_model.py check` lists these. Weigh what you can and put it in `training/t1_measured.json` (null keeps Booster's
+value), then:
+
+```bash
+python training/t1_model.py check            # URDF vs MJCF vs datasheet vs your measurements
+python training/t1_model.py fix              # -> external/booster_assets/robots/T1/T1_23dof_checked.urdf / .xml
+external/gpu-venv/bin/python training/t1_to_usd.py   # NVIDIA PC: checked URDF -> usd/T1_23dof_checked.usd, read back
+python -m unittest training/test_t1_model.py
+```
+
+`t1_to_usd.py` converts with booster_train's own T1 import settings and fails if any link mass or joint range
+differs between the USD and the checked URDF. Gains, delays and torque/speed limits in Isaac Lab come from
+booster_train's actuator models, not from these files; check those against the robot with joint step tests.
+
 ## 3. Our own motions
 
 `lindy_train.py motion my_move.csv --fps 30` takes any motion in Booster's T1 CSV format:

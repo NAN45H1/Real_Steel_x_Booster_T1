@@ -1,0 +1,9 @@
+{
+  "_how": "Fill in what you measure; null keeps Booster's value. Then: python training/t1_model.py check, then fix. total_mass: the whole T1 on a floor scale (or you on a bathroom scale holding it, minus you), battery in, stock forearms on, nothing else attached. link_mass: a part taken off on a kitchen scale (elbow_yaw_link = the stock lower forearm with its ball, unbolted at the elbow yaw joint). joint_limits_deg: [lower, upper] in degrees from Booster's SDK documentation for your robot, in the URDF's sign convention (python training/t1_model.py check prints the current ones).",
+  "total_mass": null,
+  "link_mass": {
+    "left_elbow_yaw_link": null,
+    "right_elbow_yaw_link": null
+  },
+  "joint_limits_deg": {}
+}
