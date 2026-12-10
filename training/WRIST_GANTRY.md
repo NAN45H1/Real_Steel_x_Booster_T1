@@ -5,6 +5,9 @@ Some of its numbers are guesses. This sheet measures them on the real Lindy, one
 result into the place named in the right-hand column, then run `python training/lindy_arm_model.py` and
 `python -m unittest training/test_lindy_arm_model.py training/test_lindy_wrists.py`.
 
+Quicker: `python ti5_wrist/wrist_calibrate.py` walks through A and B step by step and writes the results
+into these places itself (see ti5_wrist/README.md, "Guided calibration").
+
 ## Before you start
 
 - Lindy hangs in the gantry, feet just off the floor, in **Damping** mode. No policy runs.

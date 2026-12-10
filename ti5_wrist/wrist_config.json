@@ -1,0 +1,35 @@
+{
+  "_note": "PLACEHOLDERS until measured on the gantry (README.md): CAN ids, signs, zeros, limits, the RI40-52's ratio. limits_measured=false keeps the conservative +-0.15 rad.",
+  "safety": {
+    "bus_voltage_v": [20, 52],
+    "check_every_cycles": 25
+  },
+  "joints": {
+    "left_wrist_upper": {
+      "can_id": 1,
+      "model": "CRA-RI30-40-PRO-2-101-B-2E",
+      "ratio": 101,
+      "sign": 1.0,
+      "zero_rad": 0.0,
+      "soft_limits_rad": [-0.15, 0.15],
+      "limits_measured": false,
+      "max_speed_rad_s": 0.5,
+      "current_fraction": 0.35,
+      "max_tracking_error_rad": 0.2,
+      "max_temp_c": 70
+    },
+    "left_wrist_lower": {
+      "can_id": 2,
+      "model": "CRA-RI40-52-PRO (ratio not confirmed: 51 or 101; status reads it)",
+      "ratio": 101,
+      "sign": 1.0,
+      "zero_rad": 0.0,
+      "soft_limits_rad": [-0.15, 0.15],
+      "limits_measured": false,
+      "max_speed_rad_s": 0.5,
+      "current_fraction": 0.35,
+      "max_tracking_error_rad": 0.2,
+      "max_temp_c": 70
+    }
+  }
+}
