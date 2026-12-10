@@ -50,7 +50,9 @@ ARMS = {
 # ARMS bias (2026-12-09, after "train" plateaued with "both" always the weakest setup): each world draws one setup,
 # mostly the heavy one, and gets the extra kg the custom wrist + hand adds over the stock forearm, +-jitter.
 BIAS = {"extra": {"both": (0.98, 1.26), "left": (0.98, 0.0), "stock": (0.0, 0.0)},   # kg (left, right)
-        "share": {"both": 0.5, "left": 0.25, "stock": 0.25}, "jitter": 0.15}
+        "share": {"both": 0.5, "left": 0.25, "stock": 0.25}, "jitter": 0.15,
+        "held": (0.0, 1.0)}   # kg, an object held in each hand on top: U(held), independently per side
+# held (2026-12-10, HAND_WRIST_PLAN.md study with it133750): objects cost balance from ~1 kg per hand, 0.5 kg is free
 STOCK_FOREARM_SCALE = (0.8, 1.2)   # stock forearm mass uncertainty in the hard exam (cables, tape, the strap)
 
 
@@ -128,7 +130,8 @@ def patch_bias():
         orig(self, ids, k)
         pick = torch.multinomial(share.to(self.dev), k, replacement=True, generator=self.gen)
         j = BIAS["jitter"]
-        s = extra.to(self.dev)[pick] * self._u(1.0 - j, 1.0 + j, (k, 2)) / PAYLOAD["mass"]   # payload mass scale
+        kg = extra.to(self.dev)[pick] * self._u(1.0 - j, 1.0 + j, (k, 2)) + self._u(*BIAS["held"], (k, 2))
+        s = kg / PAYLOAD["mass"]   # payload mass scale
         hb = self.hand_bodies
         mass, inertia = self.mw_mass[ids], self.mw_inertia[ids]
         mass[:, hb] = self.base_mass[hb] * s
