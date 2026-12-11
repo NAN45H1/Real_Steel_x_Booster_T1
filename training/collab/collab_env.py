@@ -49,7 +49,6 @@ ROBOTS = ("a", "b")
 PARTNER = {"a": "b", "b": "a"}
 BODY_NAMES = FlatEnvCfg().commands.motion.body_names   # booster_train's 18 tracked T1 bodies
 KEYPOINTS = ["trunk", "left_elbow_yaw_link", "right_elbow_yaw_link", "left_ankle_roll_link", "right_ankle_roll_link"]
-BALLS = ["left_elbow_yaw_link", "right_elbow_yaw_link"]
 FUTURE_STEPS = (5, 10, 25)   # 0.1, 0.2, 0.5 s ahead at 50 Hz
 BOX_MASS = 3.0               # kg; randomised by the box_mass event
 CONTACT_FORCE = 1.0          # N: a ball touching the box
@@ -193,6 +192,25 @@ def partner_keypoints_b(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, partn
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# Events
+
+
+def randomize_joint_default_pos(env: ManagerBasedRLEnv, env_ids: torch.Tensor | None, asset_cfg: SceneEntityCfg,
+                                action_name: str, pos_range: tuple[float, float]) -> None:
+    """booster_train's randomize_joint_default_pos ("add", uniform) for a named action term: theirs looks up the
+    action term "joint_pos", and here each robot has its own (joint_pos_a, joint_pos_b)."""
+    from isaaclab.envs.mdp.events import _randomize_prop_by_op
+    asset = env.scene[asset_cfg.name]
+    asset.data.default_joint_pos_nominal = torch.clone(asset.data.default_joint_pos[0])
+    if env_ids is None:
+        env_ids = torch.arange(env.scene.num_envs, device=asset.device)
+    pos = _randomize_prop_by_op(asset.data.default_joint_pos.clone(), pos_range, env_ids, slice(None),
+                                operation="add", distribution="uniform")[env_ids]
+    asset.data.default_joint_pos[env_ids] = pos
+    env.action_manager.get_term(action_name)._offset[env_ids] = pos   # the action offset isn't updated by itself
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Rewards and terminations
 
 
@@ -209,12 +227,11 @@ def box_orientation_error_exp(env: ManagerBasedRLEnv, command_name: str, std: fl
 def ball_contact_match(env: ManagerBasedRLEnv, command_name: str, sensor_names: Sequence[str]) -> torch.Tensor:
     """Share of the four hand balls whose contact with the box matches the reference (touching or not)."""
     touching = []
-    for name in sensor_names:
+    for name in sensor_names:   # A left, A right, B left, B right
         sensor: ContactSensor = env.scene.sensors[name]
-        ids, _ = sensor.find_bodies(BALLS, preserve_order=True)
-        force = sensor.data.force_matrix_w[:, ids]   # (envs, 2 balls: left, right; 1 filter = the box; 3)
-        touching.append(torch.norm(force, dim=-1).amax(dim=-1) > CONTACT_FORCE)
-    touching = torch.cat(touching, dim=-1)   # A left, A right, B left, B right
+        force = sensor.data.force_matrix_w   # (envs, 1 ball, 1 filter = the box, 3)
+        touching.append(torch.norm(force, dim=-1).amax(dim=(1, 2)) > CONTACT_FORCE)
+    touching = torch.stack(touching, dim=-1)
     return (touching == env.command_manager.get_term(command_name).contact).float().mean(dim=-1)
 
 
@@ -244,10 +261,15 @@ class CollabSceneCfg(InteractiveSceneCfg):
                                  force_threshold=10.0)
     contact_b = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/RobotB/.*", history_length=3, track_air_time=True,
                                  force_threshold=10.0)
-    balls_a = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/RobotA/.*_elbow_yaw_link",
-                               filter_prim_paths_expr=["{ENV_REGEX_NS}/Box"])
-    balls_b = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/RobotB/.*_elbow_yaw_link",
-                               filter_prim_paths_expr=["{ENV_REGEX_NS}/Box"])
+    # one sensor per ball: a PhysX contact filter needs one filter prim per sensor body
+    ball_a_left = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/RobotA/left_elbow_yaw_link",
+                                   filter_prim_paths_expr=["{ENV_REGEX_NS}/Box"])
+    ball_a_right = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/RobotA/right_elbow_yaw_link",
+                                    filter_prim_paths_expr=["{ENV_REGEX_NS}/Box"])
+    ball_b_left = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/RobotB/left_elbow_yaw_link",
+                                   filter_prim_paths_expr=["{ENV_REGEX_NS}/Box"])
+    ball_b_right = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/RobotB/right_elbow_yaw_link",
+                                    filter_prim_paths_expr=["{ENV_REGEX_NS}/Box"])
 
 
 @configclass
@@ -340,7 +362,8 @@ class RewardsCfg:
     box_pos = RewTerm(func=box_position_error_exp, weight=1.0, params={"command_name": "box", "std": 0.1})
     box_ori = RewTerm(func=box_orientation_error_exp, weight=0.5, params={"command_name": "box", "std": 0.4})
     ball_contact = RewTerm(func=ball_contact_match, weight=0.5,
-                           params={"command_name": "box", "sensor_names": ["balls_a", "balls_b"]})
+                           params={"command_name": "box",
+                                   "sensor_names": ["ball_a_left", "ball_a_right", "ball_b_left", "ball_b_right"]})
     action_rate_l2 = RewTerm(func=mdp.action_rate_l2, weight=-1e-1)   # both robots' actions
 
 
@@ -394,9 +417,8 @@ def add_robot_terms(cfg: CollabBoxEnvCfg, r: str) -> None:
     setattr(ev, "physics_material_" + r, EventTerm(func=mdp.randomize_rigid_body_material, mode="startup", params={
         "asset_cfg": SceneEntityCfg(robot(r), body_names=".*"), "static_friction_range": (0.3, 1.6),
         "dynamic_friction_range": (0.3, 1.2), "restitution_range": (0.0, 0.5), "num_buckets": 64}))
-    setattr(ev, "joint_default_pos_" + r, EventTerm(func=mdp.randomize_joint_default_pos, mode="startup", params={
-        "asset_cfg": SceneEntityCfg(robot(r), joint_names=[".*"]), "pos_distribution_params": (-0.01, 0.01),
-        "operation": "add"}))
+    setattr(ev, "joint_default_pos_" + r, EventTerm(func=randomize_joint_default_pos, mode="startup", params={
+        "asset_cfg": me, "action_name": "joint_pos_" + r, "pos_range": (-0.01, 0.01)}))
     setattr(ev, "base_com_" + r, EventTerm(func=mdp.randomize_rigid_body_com, mode="startup", params={
         "asset_cfg": SceneEntityCfg(robot(r), body_names="trunk"),
         "com_range": {"x": (-0.025, 0.025), "y": (-0.05, 0.05), "z": (-0.05, 0.05)}}))

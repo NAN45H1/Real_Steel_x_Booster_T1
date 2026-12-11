@@ -90,5 +90,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        import os
+        import traceback
+        traceback.print_exc()
+        os._exit(1)   # Isaac Sim's shutdown would otherwise exit 0
     app.close()
