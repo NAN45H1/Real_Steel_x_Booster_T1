@@ -36,26 +36,25 @@ def quat_apply(q: np.ndarray, v: np.ndarray) -> np.ndarray:
 CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], dtype=np.float64)
 
 
-def lowest_foot_z(model: mujoco.MjModel, qpos: np.ndarray) -> float:
-    """The lowest point of the T1's foot collision boxes over a whole motion."""
+def lowest_foot_z(model: mujoco.MjModel, qpos: np.ndarray) -> np.ndarray:
+    """(frames,) the lowest point of the T1's foot collision boxes in each frame."""
     data = mujoco.MjData(model)
     feet = [g for g in range(model.ngeom) if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX
             and model.body(model.geom_bodyid[g]).name in FOOT_BODIES]
     if len(feet) != 2:
         raise ValueError("expected one foot box per foot in %s, found %d" % (t1_model.MJCF, len(feet)))
-    low = np.inf
-    for q in qpos:
+    low = np.empty(len(qpos))
+    for f, q in enumerate(qpos):
         data.qpos[:] = q
         mujoco.mj_kinematics(model, data)
-        for g in feet:
-            corners = data.geom_xpos[g] + (CORNERS * model.geom_size[g]) @ data.geom_xmat[g].reshape(3, 3).T
-            low = min(low, corners[:, 2].min())
-    return float(low)
+        low[f] = min((data.geom_xpos[g] + (CORNERS * model.geom_size[g]) @ data.geom_xmat[g].reshape(3, 3).T)[:, 2].min()
+                     for g in feet)
+    return low
 
 
 def on_floor(model: mujoco.MjModel, qpos: np.ndarray) -> np.ndarray:
-    """The motion moved up or down so that its lowest foot point over the clip is on the floor. GMR scales each
-    person's root height by its own height, so a tall person's T1 floats and a short one's sinks without this."""
+    """The motion moved up or down, frame by frame, so that its lower foot is on the floor. GMR scales each person's
+    root height by a fixed factor, so the T1's feet float or sink without this. Box carrying has no flight phase."""
     out = qpos.copy()
     out[:, 2] -= lowest_foot_z(model, qpos)
     return out
