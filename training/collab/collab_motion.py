@@ -9,7 +9,7 @@ box centre x y z and quaternion x y z w, same world frame and frame rate. All th
 Writes into --out:
   a.npz, b.npz   each robot in booster_train's motion format (mj_motion.py), so booster_train's MotionLoader reads them
   object.npz     fps, pos_w, quat_w (w x y z), lin_vel_w, ang_vel_w, size (box edge lengths, m), and contact (frames, 4):
-                 whether robot A's left/right ball and robot B's left/right ball touch the box in the reference
+                 whether robot A's left/right ball and robot B's left/right ball should touch the box (= it is lifted)
 """
 import argparse
 import sys
@@ -22,9 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import mj_motion  # noqa: E402
 import t1_model  # noqa: E402
 
-BALL_OFFSET = {"left_elbow_yaw_link": (0.0, 0.216, 0.0), "right_elbow_yaw_link": (0.0, -0.216, 0.0)}  # T1_23dof.xml
-BALL_RADIUS = 0.031
-CONTACT_GAP = 0.03   # m: a ball within this of the box surface counts as touching it in the reference
+FOOT_BODIES = ("left_ankle_roll_link", "right_ankle_roll_link")
+LIFTED = 0.03   # m: the box's lowest corner above the floor -> it is being carried
 
 
 def quat_apply(q: np.ndarray, v: np.ndarray) -> np.ndarray:
@@ -34,24 +33,39 @@ def quat_apply(q: np.ndarray, v: np.ndarray) -> np.ndarray:
     return v + w * t + np.cross(xyz, t)
 
 
-def quat_conj(q: np.ndarray) -> np.ndarray:
-    return q * np.array([1.0, -1.0, -1.0, -1.0])
+CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], dtype=np.float64)
 
 
-def box_distance(p: np.ndarray, box_pos: np.ndarray, box_quat: np.ndarray, size: np.ndarray) -> np.ndarray:
-    """Distance (frames,) from points p (frames, 3) to the surface of a box; 0 inside."""
-    local = quat_apply(quat_conj(box_quat), p - box_pos)
-    return np.linalg.norm(np.maximum(np.abs(local) - size / 2.0, 0.0), axis=-1)
+def lowest_foot_z(model: mujoco.MjModel, qpos: np.ndarray) -> float:
+    """The lowest point of the T1's foot collision boxes over a whole motion."""
+    data = mujoco.MjData(model)
+    feet = [g for g in range(model.ngeom) if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX
+            and model.body(model.geom_bodyid[g]).name in FOOT_BODIES]
+    if len(feet) != 2:
+        raise ValueError("expected one foot box per foot in %s, found %d" % (t1_model.MJCF, len(feet)))
+    low = np.inf
+    for q in qpos:
+        data.qpos[:] = q
+        mujoco.mj_kinematics(model, data)
+        for g in feet:
+            corners = data.geom_xpos[g] + (CORNERS * model.geom_size[g]) @ data.geom_xmat[g].reshape(3, 3).T
+            low = min(low, corners[:, 2].min())
+    return float(low)
 
 
-def ball_positions(motion: dict) -> np.ndarray:
-    """(frames, 2, 3) world centres of the left and right hand balls of one robot motion."""
-    names = list(motion["body_names"])
-    out = []
-    for link, offset in BALL_OFFSET.items():
-        i = names.index(link)
-        out.append(motion["body_pos_w"][:, i] + quat_apply(motion["body_quat_w"][:, i].astype(np.float64), np.array(offset)))
-    return np.stack(out, axis=1)
+def on_floor(model: mujoco.MjModel, qpos: np.ndarray) -> np.ndarray:
+    """The motion moved up or down so that its lowest foot point over the clip is on the floor. GMR scales each
+    person's root height by its own height, so a tall person's T1 floats and a short one's sinks without this."""
+    out = qpos.copy()
+    out[:, 2] -= lowest_foot_z(model, qpos)
+    return out
+
+
+def box_lowest_z(obj: dict) -> np.ndarray:
+    """(frames,) height of the box's lowest corner."""
+    half = CORNERS * obj["size"].astype(np.float64) / 2.0
+    quat = np.repeat(obj["quat_w"].astype(np.float64)[:, None], 8, axis=1)
+    return (obj["pos_w"][:, None, 2] + quat_apply(quat, np.broadcast_to(half, quat.shape[:2] + (3,)))[..., 2]).min(axis=1)
 
 
 def object_motion(rows: np.ndarray, fps_in: float, size: np.ndarray) -> dict:
@@ -71,11 +85,11 @@ def object_motion(rows: np.ndarray, fps_in: float, size: np.ndarray) -> dict:
     }
 
 
-def contacts(a: dict, b: dict, obj: dict) -> np.ndarray:
-    """(frames, 4) bool: A left, A right, B left, B right ball touching the box in the reference."""
-    balls = np.concatenate([ball_positions(a), ball_positions(b)], axis=1)
-    pos, quat, size = obj["pos_w"].astype(np.float64), obj["quat_w"].astype(np.float64), obj["size"].astype(np.float64)
-    return np.stack([box_distance(balls[:, k], pos, quat, size) - BALL_RADIUS < CONTACT_GAP for k in range(4)], axis=1)
+def contacts(obj: dict) -> np.ndarray:
+    """(frames, 4) bool, A left, A right, B left, B right ball on the box: all four while the box is off the floor.
+    CORE4D's hands are poorly captured and the T1's arms are shorter, so the retargeted balls rarely reach the box;
+    the carry itself (box lifted) says when both robots must hold it."""
+    return np.repeat((box_lowest_z(obj) > LIFTED)[:, None], 4, axis=1)
 
 
 def build(path_a: Path, path_b: Path, path_box: Path, fps: float, size: np.ndarray) -> tuple[dict, dict, dict]:
@@ -89,13 +103,15 @@ def build(path_a: Path, path_b: Path, path_box: Path, fps: float, size: np.ndarr
     if len(counts) != 1 or motions[0][1] != motions[1][1]:
         raise ValueError("A, B and the box need the same frame count and rate; got frames %s, fps %s / %s"
                          % (sorted(counts), motions[0][1], motions[1][1]))
-    a, b = (mj_motion.motion_from_qpos(model, mj_motion.resample(mj_motion.csv_to_qpos(r), f)) for r, f in motions)
+    a, b = (mj_motion.motion_from_qpos(model, on_floor(model, mj_motion.resample(mj_motion.csv_to_qpos(r), f)))
+            for r, f in motions)
     obj = object_motion(box_rows, motions[0][1], size)
+    obj["pos_w"][:, 2] -= min(0.0, float(box_lowest_z(obj).min()))   # a box resting slightly in the floor sits on it
     shift = np.array([*obj["pos_w"][0, :2], 0.0], dtype=np.float32)   # the box starts above the env origin
     obj["pos_w"] = obj["pos_w"] - shift
     for m in (a, b):
         m["body_pos_w"] = m["body_pos_w"] - shift
-    obj["contact"] = contacts(a, b, obj)
+    obj["contact"] = contacts(obj)
     return a, b, obj
 
 
