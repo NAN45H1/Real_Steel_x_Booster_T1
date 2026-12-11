@@ -4,16 +4,19 @@ the box pose and its partner's key points; the reward is body tracking + box tra
 
 It is booster_train's T1 BeyondMimic task (booster_train/.../robots/t1/motion_tracking) doubled: same robot model
 (with the hand-ball collision t1_model.py adds), actuators, 50 Hz control, observations, rewards, terminations and
-randomisation per robot. New here: the box, a command that keeps robot B and the box on robot A's clip frame, the box
-and partner observations, and the box and contact rewards. shared_policy.py turns the two robots into two agents.
+randomisation per robot. New here: a clip library (each scene plays one clip), the box, commands that keep robot B
+and the box on robot A's frame, the box and partner observations, and the box and contact rewards. shared_policy.py turns the two robots into two agents.
 
-    env_cfg = CollabBoxEnvCfg(); env_cfg.set_clip("training/motions/collab/lift01")   # collab_motion.py output
+    env_cfg = CollabBoxEnvCfg(); env_cfg.scene.num_envs = 8192
+    env_cfg.set_library("training/motions/collab_lib")   # collab_library.py output
 """
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import MISSING
 from pathlib import Path
+
+import math
 
 import numpy as np
 import torch
@@ -59,30 +62,96 @@ def robot(r: str) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Commands: robot A's clip drives the frame; robot B and the box follow it
+# Commands: a clip library (collab_library.py); each scene plays one clip; robot A's frame drives B and the box
 
 
-class FollowerMotionCommand(MotionCommand):
-    """booster_train's MotionCommand for robot B, started at the same clip frame as the leader (robot A)."""
+def env_clips(num_envs: int, n_clips: int, device: str) -> torch.Tensor:
+    """The clip each scene plays: the one whose box MultiAssetSpawnerCfg(random_choice=False) put there. The spawner
+    gives the i-th matched env prim asset i % clips, so walk the env prims in the same order it does."""
+    paths = sim_utils.find_matching_prim_paths("/World/envs/env_.*")
+    if len(paths) != num_envs:
+        raise RuntimeError("found %d env prims, expected %d" % (len(paths), num_envs))
+    clips = torch.empty(num_envs, dtype=torch.long, device=device)
+    for i, path in enumerate(paths):
+        clips[int(path.rsplit("_", 1)[1])] = i % n_clips
+    return clips
+
+
+class ClipMotionCommand(MotionCommand):
+    """booster_train's MotionCommand on a clip library: a scene starts, runs and restarts inside its own clip.
+    Adaptive sampling is booster_train's (failed 1 s bins get sampled more), with bins per clip."""
+
+    cfg: ClipMotionCommandCfg
+
+    def __init__(self, cfg: ClipMotionCommandCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        start = np.load(cfg.motion_file)["clip_start"]
+        if start[-1] != self.motion.time_step_total:
+            raise ValueError("%s: clip_start ends at %d, motion has %d frames"
+                             % (cfg.motion_file, start[-1], self.motion.time_step_total))
+        n_clips = len(start) - 1
+        self.env_clip = env_clips(self.num_envs, n_clips, self.device)
+        self.clip_last = torch.tensor(start[1:] - 1, dtype=torch.long, device=self.device)[self.env_clip]
+        fps = int(round(1 / (env.cfg.decimation * env.cfg.sim.dt)))
+        bins = [(k, b, min(fps, start[k + 1] - b)) for k in range(n_clips) for b in range(start[k], start[k + 1], fps)]
+        t = lambda i: torch.tensor([x[i] for x in bins], dtype=torch.long, device=self.device)
+        self.bin_clip, self.bin_start, self.bin_len = t(0), t(1), t(2)
+        self.frame_bin = torch.repeat_interleave(torch.arange(len(bins), device=self.device), self.bin_len)
+        self.bin_count = len(bins)
+        self.bin_failed_count = torch.zeros(self.bin_count, dtype=torch.float, device=self.device)
+        self._current_bin_failed = torch.zeros(self.bin_count, dtype=torch.float, device=self.device)
+
+    def _adaptive_sampling(self, env_ids: Sequence[int]):
+        env_ids = torch.as_tensor(env_ids, dtype=torch.long, device=self.device)
+        failed = self._env.termination_manager.terminated[env_ids]
+        if torch.any(failed):
+            fail_bins = self.frame_bin[torch.clamp(self.time_steps[env_ids][failed], max=self.motion.time_step_total - 1)]
+            self._current_bin_failed[:] = torch.bincount(fail_bins, minlength=self.bin_count)
+        p = self.bin_failed_count + self.cfg.adaptive_uniform_ratio / float(self.bin_count)
+        p = p[None, :] * (self.bin_clip[None, :] == self.env_clip[env_ids, None])   # only the scene's own clip
+        b = torch.multinomial(p, 1).squeeze(-1)
+        self.time_steps[env_ids] = self.bin_start[b] + (torch.rand(len(env_ids), device=self.device)
+                                                        * self.bin_len[b]).long()
+        p = p / p.sum(dim=-1, keepdim=True)
+        h = -(p * (p + 1e-12).log()).sum(dim=-1).mean()
+        self.metrics["sampling_entropy"][:] = h / math.log(self.bin_count)
+        self.metrics["sampling_top1_prob"][:] = p.max(dim=-1).values.mean()
+
+    def _update_command(self):
+        # a scene past its clip's last frame restarts in its clip: put it at the library's end, which the parent
+        # treats as "clip over" and resamples
+        done = self.time_steps + 1 > self.clip_last
+        self.time_steps[done] = self.motion.time_step_total - 1
+        super()._update_command()
+
+
+@configclass
+class ClipMotionCommandCfg(MotionCommandCfg):
+    class_type: type = ClipMotionCommand
+
+
+class FollowerMotionCommand(ClipMotionCommand):
+    """Robot B's ClipMotionCommand, always on the leader's (robot A's) frame."""
 
     cfg: FollowerMotionCommandCfg
 
     def _adaptive_sampling(self, env_ids: Sequence[int]):
-        leader: MotionCommand = self._env.command_manager.get_term(self.cfg.leader)
+        leader: ClipMotionCommand = self._env.command_manager.get_term(self.cfg.leader)
         if leader.motion.time_step_total != self.motion.time_step_total:
-            raise ValueError("robot A and B clips differ in length: %d vs %d frames"
+            raise ValueError("robot A and B libraries differ in length: %d vs %d frames"
                              % (leader.motion.time_step_total, self.motion.time_step_total))
         self.time_steps[env_ids] = leader.time_steps[env_ids]
 
 
 @configclass
-class FollowerMotionCommandCfg(MotionCommandCfg):
+class FollowerMotionCommandCfg(ClipMotionCommandCfg):
     class_type: type = FollowerMotionCommand
     leader: str = MISSING
 
 
 class BoxCommand(CommandTerm):
-    """The box's reference trajectory (object.npz) on the leader's clip frame. Resets put the box there."""
+    """The box's reference trajectory (library object.npz) on the leader's frame. Whenever the leader jumps (a reset
+    or a clip restart), the box is put where the reference has it."""
 
     cfg: BoxCommandCfg
 
@@ -121,20 +190,28 @@ class BoxCommand(CommandTerm):
         self.metrics["error_box_pos"] = torch.norm(self.pos_w - self.box.data.root_pos_w, dim=-1)
         self.metrics["error_box_rot"] = quat_error_magnitude(self.quat_w, self.box.data.root_quat_w)
 
-    def _resample_command(self, env_ids: Sequence[int]):
-        if len(env_ids) == 0:
-            return
-        if self._leader().motion.time_step_total != len(self.ref_pos):
-            raise ValueError("box and robot A clips differ in length: %d vs %d frames"
-                             % (len(self.ref_pos), self._leader().motion.time_step_total))
-        self.time_steps[env_ids] = self._leader().time_steps[env_ids]
+    def _place_box(self, env_ids: torch.Tensor):
         ts = self.time_steps[env_ids]
         state = torch.cat([self.ref_pos[ts] + self._env.scene.env_origins[env_ids], self.ref_quat[ts],
                            self.ref_lin_vel[ts], self.ref_ang_vel[ts]], dim=-1)
         self.box.write_root_state_to_sim(state, env_ids=env_ids)
 
+    def _resample_command(self, env_ids: Sequence[int]):
+        if len(env_ids) == 0:
+            return
+        if self._leader().motion.time_step_total != len(self.ref_pos):
+            raise ValueError("box and robot A libraries differ in length: %d vs %d frames"
+                             % (len(self.ref_pos), self._leader().motion.time_step_total))
+        env_ids = torch.as_tensor(env_ids, dtype=torch.long, device=self.device)
+        self.time_steps[env_ids] = self._leader().time_steps[env_ids]
+        self._place_box(env_ids)
+
     def _update_command(self):
-        self.time_steps[:] = self._leader().time_steps
+        new = self._leader().time_steps
+        jumped = torch.where(new != self.time_steps + 1)[0]
+        self.time_steps[:] = new
+        if len(jumped):
+            self._place_box(jumped)
 
 
 @configclass
@@ -151,9 +228,8 @@ class BoxCommandCfg(CommandTermCfg):
 
 def future_joint_pos(env: ManagerBasedRLEnv, command_name: str, steps: Sequence[int]) -> torch.Tensor:
     """The reference joint angles `steps` frames ahead (clamped at the clip's end): the upcoming reference."""
-    cmd: MotionCommand = env.command_manager.get_term(command_name)
-    last = cmd.motion.time_step_total - 1
-    return torch.cat([cmd.motion.joint_pos[torch.clamp(cmd.time_steps + k, max=last)] for k in steps], dim=-1)
+    cmd: ClipMotionCommand = env.command_manager.get_term(command_name)
+    return torch.cat([cmd.motion.joint_pos[torch.minimum(cmd.time_steps + k, cmd.clip_last)] for k in steps], dim=-1)
 
 
 def _in_trunk_frame(env: ManagerBasedRLEnv, robot_cfg: SceneEntityCfg, pos_w: torch.Tensor) -> torch.Tensor:
@@ -282,7 +358,7 @@ class ActionsCfg:
 
 @configclass
 class CommandsCfg:   # order matters: the leader first, then its followers
-    motion_a = MotionCommandCfg(asset_name="robot_a", resampling_time_range=(1.0e9, 1.0e9), motion_file=MISSING,
+    motion_a = ClipMotionCommandCfg(asset_name="robot_a", resampling_time_range=(1.0e9, 1.0e9), motion_file=MISSING,
                                 anchor_body_name="trunk", body_names=BODY_NAMES)
     motion_b = FollowerMotionCommandCfg(asset_name="robot_b", resampling_time_range=(1.0e9, 1.0e9),
                                         motion_file=MISSING, anchor_body_name="trunk", body_names=BODY_NAMES,
@@ -457,25 +533,31 @@ class CollabBoxEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.physics_material = self.scene.terrain.physics_material
         self.sim.physx.gpu_max_rigid_patch_count = 10 * 2**15
 
-    def set_clip(self, clip_dir: str | Path) -> None:
-        """Point the task at one collab_motion.py clip folder (a.npz, b.npz, object.npz) and size the box from it."""
-        clip_dir = Path(clip_dir)
+    def set_library(self, lib_dir: str | Path) -> None:
+        """Point the task at a collab_library.py folder (a.npz, b.npz, object.npz). Scene i plays clip i % clips with
+        that clip's box size (one box per clip, so physics is not replicated across scenes)."""
+        lib_dir = Path(lib_dir)
         for name in ("a.npz", "b.npz", "object.npz"):
-            if not (clip_dir / name).is_file():
-                raise FileNotFoundError("%s has no %s: make it with training/collab/collab_motion.py" % (clip_dir, name))
-        self.commands.motion_a.motion_file = str(clip_dir / "a.npz")
-        self.commands.motion_b.motion_file = str(clip_dir / "b.npz")
-        self.commands.box.object_file = str(clip_dir / "object.npz")
-        obj = np.load(clip_dir / "object.npz")
+            if not (lib_dir / name).is_file():
+                raise FileNotFoundError("%s has no %s: make it with training/collab/collab_library.py" % (lib_dir, name))
+        self.commands.motion_a.motion_file = str(lib_dir / "a.npz")
+        self.commands.motion_b.motion_file = str(lib_dir / "b.npz")
+        self.commands.box.object_file = str(lib_dir / "object.npz")
+        sizes = np.load(lib_dir / "object.npz")["size"]
+        if len(sizes) > self.scene.num_envs:
+            raise ValueError("%d clips but only %d scenes" % (len(sizes), self.scene.num_envs))
+        self.scene.replicate_physics = False
         self.scene.box = RigidObjectCfg(
             prim_path="{ENV_REGEX_NS}/Box",
-            spawn=sim_utils.CuboidCfg(
-                size=tuple(float(x) for x in obj["size"]),
+            spawn=sim_utils.MultiAssetSpawnerCfg(
+                assets_cfg=[sim_utils.CuboidCfg(size=tuple(float(x) for x in size),
+                                                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.8, 0.5, 0.2)))
+                            for size in sizes],
+                random_choice=False,
                 rigid_props=sim_utils.RigidBodyPropertiesCfg(),
                 mass_props=sim_utils.MassPropertiesCfg(mass=BOX_MASS),
                 collision_props=sim_utils.CollisionPropertiesCfg(),
                 activate_contact_sensors=True,
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.8, 0.5, 0.2)),
             ),
-            init_state=RigidObjectCfg.InitialStateCfg(pos=tuple(float(x) for x in obj["pos_w"][0])),
+            init_state=RigidObjectCfg.InitialStateCfg(pos=(0.0, 0.0, 0.5)),
         )

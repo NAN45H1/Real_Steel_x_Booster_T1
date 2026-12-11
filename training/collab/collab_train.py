@@ -1,10 +1,11 @@
 """Train (or smoke-test) the shared two-robot box policy in Isaac Lab. Run with the Isaac Lab Python, headless:
 
-    python training/collab/collab_train.py smoke CLIP_DIR --num_envs 16           # build, step 200 frames, print, exit
-    python training/collab/collab_train.py train CLIP_DIR --num_envs 4096 --headless
-    python training/collab/collab_train.py train CLIP_DIR --resume training/logs/collab/<run>/model_5000.pt
+    python training/collab/collab_train.py smoke LIB_DIR --num_envs 64            # build, step 200 frames, print, exit
+    python training/collab/collab_train.py train LIB_DIR --num_envs 8192 --headless
+    python training/collab/collab_train.py train LIB_DIR --resume training/logs/collab/<run>/model_5000.pt
 
-CLIP_DIR is a collab_motion.py folder (a.npz, b.npz, object.npz). Logs and checkpoints: training/logs/collab/<time>/.
+LIB_DIR is a collab_library.py folder (a.npz, b.npz, object.npz of all clips); scene i plays clip i % clips.
+Logs and checkpoints: training/logs/collab/<time>/.
 PPO settings are booster_train's T1 ones (BasePPORunnerCfg), with the policy and critic fed by shared_policy.py.
 """
 import argparse
@@ -15,7 +16,7 @@ from isaaclab.app import AppLauncher
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("cmd", choices=["smoke", "train"])
-ap.add_argument("clip", type=Path)
+ap.add_argument("library", type=Path)
 ap.add_argument("--num_envs", type=int, required=True)
 ap.add_argument("--max_iterations", type=int, default=30000)
 ap.add_argument("--resume", type=Path, help="checkpoint to continue from")
@@ -47,8 +48,8 @@ class CollabPPOCfg(BasePPORunnerCfg):
 
 def make_env() -> ManagerBasedRLEnv:
     cfg = CollabBoxEnvCfg()
-    cfg.set_clip(args.clip)
     cfg.scene.num_envs = args.num_envs
+    cfg.set_library(args.library)
     return ManagerBasedRLEnv(cfg=cfg)
 
 
@@ -79,7 +80,7 @@ def train(env: ManagerBasedRLEnv) -> None:
         runner.load(str(args.resume))
     dump_yaml(str(log_dir / "params" / "env.yaml"), env.cfg)
     dump_yaml(str(log_dir / "params" / "agent.yaml"), agent)
-    (log_dir / "params" / "clip.txt").write_text(str(args.clip.resolve()))
+    (log_dir / "params" / "library.txt").write_text(str(args.library.resolve()))
     runner.learn(num_learning_iterations=agent.max_iterations, init_at_random_ep_len=True)
 
 
