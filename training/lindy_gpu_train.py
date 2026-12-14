@@ -210,7 +210,7 @@ def cmd_train(args):
             flat["adv"], flat["ret"] = adv.reshape(-1), ret.reshape(-1)
             total = T * n
             mb = total // MINIBATCHES
-            kl_mean = 0.0
+            kl_mean, vloss_mean, clip_mean = 0.0, 0.0, 0.0
             for _ in range(EPOCHS):
                 perm = torch.randperm(total, device=dev)
                 for j in range(MINIBATCHES):
@@ -237,6 +237,8 @@ def cmd_train(args):
                     old_v, rt = flat["val"][idx], flat["ret"][idx]
                     v_clip = old_v + torch.clamp(v - old_v, -CLIP, CLIP)
                     vloss = torch.max((v - rt) ** 2, (v_clip - rt) ** 2).mean()
+                    vloss_mean += vloss.detach() / (EPOCHS * MINIBATCHES)
+                    clip_mean += ((ratio.detach() - 1).abs() > CLIP).float().mean() / (EPOCHS * MINIBATCHES)
                     loss = pg + VALUE_COEF * vloss - args.entropy * d.entropy().sum(-1).mean()
                     opt.zero_grad()
                     loss.backward()
@@ -250,9 +252,9 @@ def cmd_train(args):
                 l_mean = sum(done_len) / len(done_len) if done_len else float("nan")
                 done_ret, done_len = [], []
                 print("it %6d  steps %11d  %6.0f steps/s (collect %.2fs, learn %.2fs)  ep_rew %7.3f  ep_len %6.1f  "
-                      "kl %.4f  lr %.1e  std %.2f  %s" % (
+                      "kl %.4f  lr %.1e  std %.2f  vloss %.4f  clip %.3f  %s" % (
                           it, env_steps, total / dt, t_collect, dt - t_collect, r_mean, l_mean, kl_mean, lr,
-                          float(ac.log_std.detach().exp().mean()),
+                          float(ac.log_std.detach().exp().mean()), float(vloss_mean), float(clip_mean),
                           " ".join("%s %.3f" % (k, v) for k, v in sorted(terms_sum.items()))), flush=True)
             if it % CHECKPOINT_EVERY == 0:
                 print("checkpoint: %s  (%.1f h)" % (save(run, ac, opt, it, env_steps, lr, env.bin_failed),
