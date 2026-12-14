@@ -79,6 +79,17 @@ class KinematicsTests(unittest.TestCase):
         ur, fr = arm_directions("right", (0.3, 1.0, 0.4, 0.9))
         self.assertTrue(close(ur, t1_arms.mirror(u)) and close(fr, t1_arms.mirror(f)))
 
+    def test_arm_back_down_leaves_turned_round_branch(self):
+        """An arm that came back down while turned round (after reaching behind the back) returns to the natural
+        branch instead of staying turned round (Mike's wave/dab takes)."""
+        rest = t1_arms.RIGHT_REST
+        u, f = arm_directions("right", rest)
+        turned = (-3.0, -1.5, 0.0, -0.1)  # pitch ~ -pi: the same arm-down pose reached the other way
+        got = solve_arm("right", u, f, turned)
+        self.assertLess(abs(got[0]), t1_arms.TURNED_PITCH, got)
+        gu, gf = arm_directions("right", got)
+        self.assertTrue(close(gu, u, 1e-6) and close(gf, f, 1e-6), got)
+
     def test_round_trip_random_poses(self):
         rng = random.Random(1)
         n = 0
@@ -94,7 +105,9 @@ class KinematicsTests(unittest.TestCase):
             got = solve_arm(side, u, f, prev)
             gu, gf = arm_directions(side, got)
             self.assertTrue(close(gu, u, 1e-6) and close(gf, f, 1e-6), (side, q, got))
-            self.assertTrue(close(got, q, 1e-6), (side, q, got))  # continuity picks the same branch
+            turned_round = abs(q[0]) > t1_arms.TURNED_PITCH and u[2] < t1_arms.TURNED_DOWN
+            if not turned_round:  # a turned-round pose is left for the natural branch on purpose
+                self.assertTrue(close(got, q, 1e-6), (side, q, got))  # continuity picks the same branch
             for a, (lo, hi) in zip(got, limits):
                 self.assertTrue(lo - 1e-6 <= a <= hi + 1e-6)
 

@@ -53,6 +53,14 @@ SINGULAR = 0.15  # below this sine, the angle the solver would need is ill-defin
 # a solution past a limit is clamped and pays OUT_OF_LIMITS per rad^2 past it: a few degrees costs far less than the
 # ~pi^2 jump to the other branch, which is only taken when the natural one is far out of reach (> ~0.6 rad).
 OUT_OF_LIMITS = 50.0
+# "Closest to the previous answer" also kept the turned-round branch once it was taken (an arm reached behind the
+# back, where only that branch reaches): the arm came back down and stayed turned round (Mike's wave, dab and arm
+# takes, 2026-12-14). With the upper arm pointing down, the turned-round branch (|pitch| past TURNED_PITCH) now pays
+# TURNED_ROUND, more than the ~pi^2 jump back, so the solver returns to the natural branch once that one is fully
+# inside the joint limits.
+TURNED_PITCH = 2.0
+TURNED_DOWN = -0.3   # upper arm z (trunk frame) below this = pointing down
+TURNED_ROUND = 100.0
 
 
 # -- small vector / rotation helpers (pure python; runs anywhere) ---------------------------------
@@ -180,16 +188,19 @@ def solve_left_arm(u, f, prev=LEFT_REST, limits=LEFT_LIMITS):
             # looked cheap and was then followed all the way round, e.g. an arm held out sideways from rest
             # walked the left shoulder to pitch -pi (turned round), where it stayed once the arm came down.
             candidates.append(((pitch, roll, twist, elbow), (target_pitch, roll, target_twist, elbow)))
-    best, best_cost = None, None
+    scored = []
     for c, target in candidates:
-        fitted, cost = [], 0.0
+        fitted, cost, past = [], 0.0, 0.0
         for i, (a, t, lim) in enumerate(zip(c, target, limits)):
             fitted.append(_fit_clamped(a, lim, prev[i])[0])
             t_in, t_past = _fit_clamped(t, lim, prev[i])
             cost += (t_in - prev[i]) ** 2 + OUT_OF_LIMITS * t_past
-        if best_cost is None or cost < best_cost:
-            best, best_cost = tuple(fitted), cost
-    return best
+            past += t_past
+        turned = abs(fitted[0]) > TURNED_PITCH and u[2] < TURNED_DOWN
+        scored.append((cost, past, turned, tuple(fitted)))
+    if any(not turned and past == 0.0 for _, past, turned, _ in scored):
+        scored = [(cost + TURNED_ROUND * turned, past, turned, q) for cost, past, turned, q in scored]
+    return min(scored, key=lambda x: x[0])[3]
 
 
 def _fit_clamped(angle, lim, prev):
