@@ -46,11 +46,17 @@ ARMS = {
     "both": {"left": "custom", "right": "custom"},
     "train": {"left": "payload", "right": "payload"},
     "bias": {"left": "payload", "right": "payload"},   # = train, but the wrist masses sampled as BIAS below
+    "bias_cap": {"left": "payload", "right": "payload"},   # = bias, and failing moments practised at most 1 + SAMPLE_CAP times
 }
 # ARMS bias (2026-12-09, after "train" plateaued with "both" always the weakest setup): each world draws one setup,
 # mostly the heavy one, and gets the extra kg the custom wrist + hand adds over the stock forearm, +-jitter.
 BIAS = {"extra": {"both": (0.98, 1.26), "left": (0.98, 0.0), "stock": (0.0, 0.0)},   # kg (left, right)
-        "share": {"both": 0.5, "left": 0.25, "stock": 0.25}, "jitter": 0.15}
+        "share": {"both": 0.5, "left": 0.25, "stock": 0.25}, "jitter": 0.15,
+        "held": (0.0, 1.0)}   # kg, an object held in each hand on top: U(held), independently per side
+# held (2026-12-10, HAND_WRIST_PLAN.md study with it133750): objects cost balance from ~1 kg per hand, 0.5 kg is free
+# ARMS bias_cap (2026-12-14): under bias, 99% of the practice went to failing seconds, about 35 of 686 clips at any time,
+# while exam scores wandered: skills outside the current few were not practised. Same cap as the CORE4D pipeline.
+SAMPLE_CAP = 10.0
 STOCK_FOREARM_SCALE = (0.8, 1.2)   # stock forearm mass uncertainty in the hard exam (cables, tape, the strap)
 
 
@@ -109,8 +115,10 @@ def patch(arms):
     elif all(k == "stock" for k in kinds.values()):
         lindy_robot.HAND_MASS_SCALE = STOCK_FOREARM_SCALE
     # mixed stock/custom keeps lindy_robot's (0.8, 1.2) for both bodies
-    if arms == "bias":
+    if arms in ("bias", "bias_cap"):
         patch_bias()
+    if arms == "bias_cap":
+        patch_cap()
     os.environ["LINDY_ARMS"] = arms
 
 
@@ -127,15 +135,47 @@ def patch_bias():
     def randomize(self, ids, k):
         orig(self, ids, k)
         pick = torch.multinomial(share.to(self.dev), k, replacement=True, generator=self.gen)
+        if not hasattr(self, "setup"):
+            self.setup = torch.zeros(self.n, dtype=torch.long, device=self.dev)
+        self.setup[ids] = pick
         j = BIAS["jitter"]
-        s = extra.to(self.dev)[pick] * self._u(1.0 - j, 1.0 + j, (k, 2)) / PAYLOAD["mass"]   # payload mass scale
+        kg = extra.to(self.dev)[pick] * self._u(1.0 - j, 1.0 + j, (k, 2)) + self._u(*BIAS["held"], (k, 2))
+        s = kg / PAYLOAD["mass"]   # payload mass scale
         hb = self.hand_bodies
         mass, inertia = self.mw_mass[ids], self.mw_inertia[ids]
         mass[:, hb] = self.base_mass[hb] * s
         inertia[:, hb] = self.base_inertia[hb] * s[:, :, None]
         self.mw_mass[ids], self.mw_inertia[ids] = mass, inertia
 
+    orig_step = mjw_env.WarpTrackingEnv.step
+
+    def step(self, action):
+        setup = self.setup.clone()   # before step: worlds that end draw a new setup
+        obs, critic, r, fell, timed_out, terms = orig_step(self, action)
+        for i, s in enumerate(setups):   # only logged: the reward is already summed
+            m = (setup == i).float()
+            terms["rew_" + s] = (r * m).sum() / m.sum().clamp(min=1.0)
+        return obs, critic, r, fell, timed_out, terms
+
     mjw_env.WarpTrackingEnv._randomize = randomize
+    mjw_env.WarpTrackingEnv.step = step
+
+
+def patch_cap():
+    """Episode starts: every second of every clip equally often, failing ones up to 1 + SAMPLE_CAP times as often."""
+    import mj_env
+    import mjw_env
+    orig = mjw_env.WarpTrackingEnv._start
+
+    def start(self, k):
+        failed = self.bin_failed
+        share = (failed / failed.sum().clamp(min=1e-9)).clamp(max=SAMPLE_CAP / self.bins)
+        self.bin_failed = share + (1.0 - mj_env.ADAPTIVE_UNIFORM) / self.bins   # _start adds ADAPTIVE_UNIFORM / bins
+        out = orig(self, k)
+        self.bin_failed = failed
+        return out
+
+    mjw_env.WarpTrackingEnv._start = start
 
 
 def venv_for(script):
