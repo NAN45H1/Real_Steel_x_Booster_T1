@@ -238,9 +238,14 @@ function render(s) {
 
 async function loadPolicies() {
   const list = await api("/api/policies");
-  const general = list.filter(p => p.live_check), sel = $("#policy");
+  const general = list.filter(p => p.live_check), sel = $("#policy"), was = sel.value;
   sel.innerHTML = general.length ? "" : "<option value=''>No follow-me policy passed yet</option>";
   general.forEach(p => { const o = document.createElement("option"); o.value = p.folder; o.textContent = p.name; sel.append(o); });
+  /* added but not passed (launcher "Add policy..."): shown so you know it arrived, but it can't be picked */
+  list.filter(p => p.kind === "follow" && !p.live_check).forEach(p => {
+    const o = document.createElement("option"); o.disabled = true;
+    o.textContent = p.name + (p.live_check === false ? " (check failed)" : " (not checked)"); sel.append(o); });
+  if ([...sel.options].some(o => o.value === was && !o.disabled)) sel.value = was;
   const box = $("#skills"); box.innerHTML = "";
   list.filter(p => p.motion_check).forEach(p => {
     const b = document.createElement("button");
@@ -253,13 +258,13 @@ async function loadPolicies() {
     box.append(b);
   });
   if (!box.children.length) box.textContent = "No skill has passed its check yet.";
-  policiesLoaded = true;
+  policiesLoaded = Date.now();
 }
 
 async function poll() {
   try {
     state = await api("/api/state");
-    if (!policiesLoaded) await loadPolicies();
+    if (!policiesLoaded || Date.now() - policiesLoaded > 10000) await loadPolicies();  /* new policies show up by themselves */
     render(state);
   } catch (e) { if (e.message !== "code") { $("#link").className = ""; note("Can't reach Lindy's app: " + e.message, true); } }
   setTimeout(poll, 500);

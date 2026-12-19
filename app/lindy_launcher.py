@@ -28,6 +28,7 @@ from tkinter import messagebox, ttk
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(HERE))
+import lindy_add_policy  # noqa: E402
 import lindy_ble  # noqa: E402
 
 SETTINGS = HERE / "lindy_launcher.json"
@@ -158,6 +159,10 @@ class Launcher:
         self.boot_btn = ttk.Button(row, text="Start on power-on (on / off)", command=self.autostart)
         for b in (self.start_btn, self.stop_btn, self.open_btn, self.update_btn, self.skills_btn, self.boot_btn):
             b.pack(side="left", padx=3)
+        self.add_btn = ttk.Button(app, text="Add policy...", command=self.add_policy)
+        self.add_btn.grid(row=6, column=0, sticky="w", **pad)
+        ttk.Label(app, text="Pick a trained policy folder: it is copied in, checked, and sent to Lindy "
+                  "(if Lindy's password is typed).", foreground="#666").grid(row=6, column=1, columnspan=2, sticky="w", **pad)
         ttk.Label(app, text="Before driving: emergency stop released, Lindy in the gantry, remote in hand.",
                   foreground="#a40").grid(row=5, column=0, columnspan=3, sticky="w", **pad)
 
@@ -437,6 +442,41 @@ class Launcher:
             finally:
                 client.close()
         self.background(work, self.skills_btn, self.start_btn)
+
+    def add_policy(self):
+        """lindy_add_policy.py from the window: pick the folder (and a test take for follow-me), then all of it."""
+        from tkinter import filedialog, simpledialog
+        src = filedialog.askdirectory(title="The trained policy folder (policy.pt in it)")
+        if not src:
+            return
+        src = Path(src)
+        try:
+            kind = lindy_add_policy.kind(src)
+        except ValueError as e:
+            return self.say("Error: %s" % e)
+        name = simpledialog.askstring("Add policy", "Name in the app:", initialvalue=src.name, parent=self.root)
+        if not name:
+            return
+        replace = False
+        if (lindy_add_policy.POLICIES / name).exists() and (lindy_add_policy.POLICIES / name).resolve() != src.resolve():
+            if not messagebox.askyesno("Add policy", "A policy called %s is already there. Replace it?" % name):
+                return
+            replace = True
+        take = None
+        if kind == "follow":
+            take = filedialog.askopenfilename(
+                title="Follow-me check: a suit take it never trained on (Cancel = keep its own check)",
+                filetypes=[("Suit take", "*.jsonl"), ("All files", "*.*")])
+            take = Path(take) if take else None
+        ip, user, pw = self.login()
+        lindy = (ip, user, pw) if pw else None
+        if lindy is None:
+            self.say("No password for Lindy typed: adding it on this computer only. Add it again with the password "
+                     "to send it to Lindy.")
+
+        def work():
+            lindy_add_policy.add(src, name, take, replace, self.say, lindy)
+        self.background(work, self.add_btn)
 
     def autostart(self):
         """Turn 'our app starts by itself when Lindy boots' on, or off if it is on (a line in Lindy's crontab)."""
