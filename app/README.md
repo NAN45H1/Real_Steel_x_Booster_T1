@@ -94,6 +94,19 @@ python app/lindy_launcher.py              # Windows: or double-click app/start_l
 
 If every joint reads 0 on the page, Lindy's emergency stop is pressed.
 
+## Add a new policy
+
+Press **Add policy...** in the launcher and pick the trained policy folder (`policy.pt` in it). Or:
+
+    python app/lindy_add_policy.py <folder> [--name NAME] [--take held_out.jsonl] [--to <Lindy IP>]
+
+It copies the folder to `training/policies/<name>`, runs its checks (a motion: `lindy_sim2sim.py check`; a
+follow-me policy, i.e. no `motion.npz`: `lindy_safety_check.py` then `lindy_follow.py take` on the take you
+pick, or it keeps the `follow_check.json` it came with), and, if Lindy's password is typed in the launcher,
+copies it to `~/lindy/training/policies/<name>` on Lindy. "Copy new version" doesn't do that: it sends only
+what is in git, and policy weights never go in git. The phone page picks the new policy up within 10 s; a
+follow-me policy that hasn't passed is listed greyed out.
+
 ## Get Lindy on Wi-Fi over Bluetooth
 
 `app/lindy_ble.py` does what Booster's app does over Bluetooth, from a laptop next to Lindy (Windows, Mac or

@@ -33,12 +33,13 @@ def _passed(folder, name):
 
 
 def list_policies(root=POLICIES):
-    """Every policy folder, with whether it passed the motion check and the live-follow check (None = not run)."""
+    """Every policy folder, its kind (motion: plays motion.npz; follow: follows the suit), whether it passed the motion check and the live-follow check (None = not run)."""
     out = []
     if root.is_dir():
         for folder in sorted(p for p in root.iterdir() if p.is_dir()):
             if any(folder.glob("*.pt")) or any(folder.glob("*.onnx")):
                 out.append({"name": folder.name, "folder": str(folder),
+                            "kind": "motion" if (folder / "motion.npz").is_file() else "follow",
                             "motion_check": _passed(folder, "check.json"),
                             "live_check": _passed(folder, "follow_check.json")})
     return out
