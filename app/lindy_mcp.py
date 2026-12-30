@@ -7,9 +7,9 @@ page (always on in the simulator). Claude can never tick that box, set Wi-Fi, or
 that our programs need on the real robot.
 
     pip install mcp==2.3.0
-    claude mcp add lindy -- python app/lindy_mcp.py --url http://LINDY_ADDRESS:8080 --code 123456
+    claude mcp add lindy -- python app/lindy_mcp.py --url http://LINDY_ADDRESS:8080 --code CODE
 
-(For the simulator, start `python app/lindy_app.py --sim --code 123456` first and use http://localhost:8080.)
+(For the simulator, start `python app/lindy_app.py --sim --code CODE` first and use http://localhost:8080.)
 """
 import argparse
 import math

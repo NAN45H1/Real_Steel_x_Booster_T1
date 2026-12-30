@@ -14,7 +14,7 @@ What happens (booster_deploy's standing flow):
   1. Safety prompt: type yes.
   2. x (Enter; the app's x button): hold where Lindy is, Custom mode, then 1 s to the prepare pose.
   3. r (Enter; the app's r button): the policy plays the motion, then holds the last frame for HOLD_SECONDS.
-  4. At the end, or on Ctrl-C: Walking mode (or Prepare, then Damping, if Lindy refuses). It prints the mode
+  4. At the end, on Ctrl-C, on an error or when the app closes: Walking mode (or Prepare, then Damping, if Lindy refuses). It prints the mode
      Lindy really ended in.
 
 Safety, from the moment Custom mode is asked for until the end, in its own thread: IMU roll or pitch over
@@ -24,6 +24,7 @@ The remote's X / A are not read (on firmware 1.6.2 its service is broken); use x
 """
 import argparse
 import math
+import os
 import signal
 import sys
 import threading
@@ -40,6 +41,30 @@ PREPARE_SECONDS = 1.0  # to the prepare pose, as booster_deploy (500 steps of 2 
 FIRST_STATE_WAIT = 5.0
 GO_SETTLE = 1.0       # s on the prepare pose before the policy starts, with --go
 SDK_VERSION = "1.6.5"
+parent_pid = os.getppid  # the app's (or shell's) process; when it changes, the app has closed (Linux, as on Lindy)
+
+
+class SafeOutput:
+    """stdout / stderr that never raise: when the app that started this program closes, its terminal goes away
+    and print() would raise mid-run, before Lindy is handed back (found in lindy_rehearsal.py, 2026-12-10)."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def write(self, text):
+        try:
+            return self.inner.write(text)
+        except (OSError, ValueError):
+            return len(text)
+
+    def flush(self):
+        try:
+            self.inner.flush()
+        except (OSError, ValueError):
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
 
 
 class Lindy:
@@ -176,6 +201,7 @@ class Runner:
         self.armed = False
         self.errors = []  # mean |joint - motion| per policy step, rad
         self.ended_in = None
+        self.parent = parent_pid()
 
     # -- safety --
     def _watch(self):
@@ -241,6 +267,11 @@ class Runner:
         except KeyboardInterrupt:
             print("\nCtrl-C: handing Lindy back", flush=True)
             return self._finish()
+        except Exception as e:
+            print("\nERROR: %s: %s. Handing Lindy back." % (type(e).__name__, e), flush=True)
+            if self.armed:
+                self._finish()
+            raise
 
     def _enter_custom(self, prep):
         state, _ = self.lindy.read()
@@ -275,6 +306,9 @@ class Runner:
         frames = int(c.policy.motion.time_step_total)
         nxt = time.perf_counter()
         while c.is_running and not self.stop.is_set():
+            if parent_pid() != self.parent:  # nobody can press Stop any more
+                print("The app that started this run closed: handing Lindy back", flush=True)
+                break
             c.update_state()
             targets = c.policy_step()
             if c.policy.current_frame <= frames:
@@ -350,6 +384,7 @@ def main(argv=None, sdk=None, lines=None):
         if v is not None and v <= 0:
             ap.error("--seconds and --hold-only must be positive")
     lines = lines or sys.stdin
+    sys.stdout, sys.stderr = SafeOutput(sys.stdout), SafeOutput(sys.stderr)
 
     if sdk is None and Path(sys.prefix).resolve() != dep.ROBOT_VENV.resolve():
         py = sim.venv_python(dep.ROBOT_VENV)

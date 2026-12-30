@@ -236,6 +236,7 @@ def main(argv=None, sdk=None, lines=None):
     if args.seconds is not None and args.seconds <= 0:
         ap.error("--seconds must be positive")
     lines = lines or sys.stdin
+    sys.stdout, sys.stderr = sdkdep.SafeOutput(sys.stdout), sdkdep.SafeOutput(sys.stderr)
 
     if sdk is None and Path(sys.prefix).resolve() != dep.ROBOT_VENV.resolve():
         py = dep.sim.venv_python(dep.ROBOT_VENV)

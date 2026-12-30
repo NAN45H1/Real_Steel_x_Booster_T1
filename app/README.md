@@ -12,7 +12,7 @@ the simulator, on any PC) and any phone on the same Wi-Fi opens it in the browse
 | Wave, handshake, get up, lie down, the 8 upper-body dances | yes | yes |
 | Battery, voltage, current, tilt, every joint's angle / torque / temperature | yes | yes (Status) |
 | Head camera | yes | yes, if Lindy publishes `rt/booster/camera/color/image_raw/compressed` (not checked on Lindy yet) |
-| Emergency stop | wireless E-stop buttons (hardware) | STOP button: Damping mode at once, then stops any running program |
+| Emergency stop | wireless E-stop buttons (hardware) | STOP button: Damping mode at once, kills any running program, Damping again |
 | Our trained motions (`lindy_deploy.py`) | no | Play motion, with its output on the phone |
 | Live suit follow (`lindy_live.py`), arm follow (`t1_arm_follow.py`) | no | yes |
 | MuJoCo simulator with Booster's walking policy, shown on the phone | no | `--sim` |
@@ -70,7 +70,7 @@ How our programs run from the phone:
    the safety box is the yes, then Custom mode, the prepare pose, 1 s still, the policy, back to Walking. No
    keys. First test on a new firmware, from a terminal on Lindy:
    `python3 training/lindy_sdk_deploy.py --hold-only 5` (Custom mode, prepare pose, back; no policy).
-4. **Stop program** is Ctrl-C: the program hands Lindy back its own way (Walking). **STOP** is Damping at once.
+4. **Stop program** is Ctrl-C: the program hands Lindy back its own way (Walking). **STOP** is Damping at once, and Lindy stays limp: the program is killed, with no hand-back.
 
 While a program runs, the app sends Lindy nothing but STOP: the program has the robot, with all its own checks
 (approved policy only, tilt or lost state goes to Damping, joint limits).
@@ -134,8 +134,8 @@ mean / max of everything that changed). Driving tools: `set_mode`, `walk` (at mo
 
 ```powershell
 pip install mcp==2.3.0
-python app/lindy_app.py --sim --code 123456          # or on Lindy, with your code
-claude mcp add lindy -- python app/lindy_mcp.py --url http://localhost:8080 --code 123456
+python app/lindy_app.py --sim --code CODE            # or on Lindy, with your code
+claude mcp add lindy -- python app/lindy_mcp.py --url http://localhost:8080 --code CODE
 ```
 
 Then ask Claude, for example: "stand Lindy up and walk it one metre forward".

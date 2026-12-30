@@ -12,7 +12,8 @@ programs: play a trained motion (lindy_deploy.py), live suit follow (lindy_live.
 in that same simulation, shown on the page.
 
 Safety:
-  - E-STOP: Damping mode at once (Lindy goes limp: gantry!), then the running program is stopped.
+  - E-STOP: Damping mode at once (Lindy goes limp: gantry!), then the running program is killed, not asked: asked,
+    it would hand Lindy back in Walking. Then Damping again, in case it changed the mode meanwhile.
   - Walking stops by itself when the phone stops sending (0.5 s), e.g. the page closes or Wi-Fi drops.
   - While one of our programs runs, the app sends Lindy nothing but E-STOP; the program owns the robot,
     with all its own checks (approved policy, tilt / lost state -> Damping, speed and joint limits).
@@ -21,6 +22,7 @@ Safety:
 import argparse
 import json
 import secrets
+import signal
 import socket
 import subprocess
 import sys
@@ -55,6 +57,7 @@ class App:
         self.claude_allowed = sim
         self._moving_until = None
         self._lock = threading.Lock()
+        self._start_lock = threading.Lock()  # one start at a time: two programs would both drive Lindy
         threading.Thread(target=self._deadman, name="deadman", daemon=True).start()
 
     # -- the dead-man on walking --
@@ -62,15 +65,16 @@ class App:
     def _deadman(self):
         while True:
             time.sleep(0.05)
+            until = self._moving_until
+            if until is None or time.monotonic() <= until:
+                continue
+            try:
+                self.robot.move(0.0, 0.0, 0.0)
+            except robots.RobotError:
+                continue  # still armed: try again until Lindy takes the stop
             with self._lock:
-                expired = self._moving_until is not None and time.monotonic() > self._moving_until
-                if expired:
+                if self._moving_until == until:  # else a new joystick message came meanwhile
                     self._moving_until = None
-            if expired:
-                try:
-                    self.robot.move(0.0, 0.0, 0.0)
-                except robots.RobotError:
-                    pass
 
     def _busy(self):
         if self.run is not None and self.run.running:
@@ -110,15 +114,15 @@ class App:
         self.claude_allowed = allowed
         if not allowed:
             with self._lock:
-                self._moving_until = None
-            try:
-                self.robot.move(0.0, 0.0, 0.0)
-            except robots.RobotError:
-                pass
+                if self._moving_until is not None:
+                    self._moving_until = 0.0  # expired: the dead-man stops Lindy now
 
     def mode(self, name):
         self._busy()
         self.robot.set_mode(name)
+        if name != "walking":
+            with self._lock:
+                self._moving_until = None
 
     def speed(self, vx, vy, vyaw):
         """Top walking speeds for the joystick, inside the robot's hard caps."""
@@ -132,9 +136,13 @@ class App:
         self._busy()
         t = self.top_speed
         vx, vy, vyaw = (robots.clamp(v, -t[k], t[k]) for v, k in ((vx, "vx"), (vy, "vy"), (vyaw, "vyaw")))
+        moving = bool(vx or vy or vyaw)
+        if moving:
+            with self._lock:  # before the command: Lindy may walk even if its answer is lost
+                self._moving_until = time.monotonic() + MOVE_TIMEOUT
         self.robot.move(vx, vy, vyaw)
         with self._lock:
-            self._moving_until = time.monotonic() + MOVE_TIMEOUT if (vx or vy or vyaw) else None
+            self._moving_until = time.monotonic() + MOVE_TIMEOUT if moving else None
 
     def head(self, pitch, yaw):
         self._busy()
@@ -148,25 +156,35 @@ class App:
         self.robot.action(name)
 
     def estop(self):
-        """Damping first (it is what makes Lindy safe), then stop whatever runs."""
-        with self._lock:
-            self._moving_until = None
-        error = None
-        try:
-            self.robot.estop()
-        except robots.RobotError as e:
-            error = e
-        if self.run is not None:
-            self.run.stop()
+        """Damping first (it is what makes Lindy safe), then kill whatever runs, then Damping again."""
+        error = self._damping()
+        with self._start_lock:  # a program being started right now is killed too
+            if self.run is not None and self.run.running:
+                self.run.kill()
+                error = self._damping()
         if self.sim:
             self.robot.stop_play()
         if error:
             raise error
 
+    def _damping(self):
+        """Ask for Damping mode; the error if Lindy refused."""
+        try:
+            self.robot.estop()
+        except robots.RobotError as e:
+            return e
+        with self._lock:
+            self._moving_until = None
+        return None
+
     def policies(self):
         return runs.list_policies()
 
     def start(self, kind, policy, seconds, confirmed, hands=False):
+        with self._start_lock:
+            self._start(kind, policy, seconds, confirmed, hands)
+
+    def _start(self, kind, policy, seconds, confirmed, hands):
         self._busy()
         if seconds is not None and seconds <= 0:
             raise robots.RobotError("seconds must be positive")
@@ -354,14 +372,17 @@ def main(argv=None):
     print("On your phone (same Wi-Fi), open:  http://%s:%d   %s" % (
         lan_address(), args.port, "no code: anyone on this Wi-Fi can drive Lindy" if code is None else "code: " + code))
     print("Ctrl-C here stops the app.")
+    for name in ("SIGHUP", "SIGTERM"):  # a lost SSH connection or a plain kill: also stop the running program
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.default_int_handler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        server.server_close()
         if app.run is not None:
             app.run.stop()
+        server.server_close()
         robot.close()
     return 0
 
