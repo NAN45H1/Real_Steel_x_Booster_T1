@@ -15,6 +15,7 @@ import asyncio
 import json
 import queue
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -33,7 +34,8 @@ import lindy_ble  # noqa: E402
 
 SETTINGS = HERE / "lindy_launcher.json"
 ROS_SETUP = "/opt/booster/BoosterRos2Interface/install/setup.bash"
-DEFAULTS = {"ssid": "Dm", "ip": "172.20.10.3", "user": "booster", "code": "123456", "robot": ""}
+DEFAULTS = {"ssid": "", "ip": "", "user": "booster", "code": "", "robot": ""}
+OLD_CODE = "123456"  # the default until 2026-12: public in our repos, so never used again
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 AUTOSTART_DELAY = 30  # s after boot: Booster's own services come up first
 AUTOSTART_TAG = "# lindy app autostart"
@@ -61,10 +63,14 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")  # terminal colour / redraw codes, 
 
 
 def load_settings():
+    """The saved settings. On the first start, or if the old public code was saved, a new random code is made."""
     try:
-        return {**DEFAULTS, **json.loads(SETTINGS.read_text())}
+        saved = json.loads(SETTINGS.read_text())
     except (OSError, ValueError):
-        return dict(DEFAULTS)
+        saved = {"code": OLD_CODE}
+    if saved.get("code", OLD_CODE) == OLD_CODE:
+        saved["code"] = "%06d" % secrets.randbelow(10 ** 6)
+    return {**DEFAULTS, **saved}
 
 
 def port_open(ip, port, timeout=0.6):
@@ -165,6 +171,8 @@ class Launcher:
                   "(if Lindy's password is typed).", foreground="#666").grid(row=6, column=1, columnspan=2, sticky="w", **pad)
         ttk.Label(app, text="Before driving: emergency stop released, Lindy in the gantry, remote in hand.",
                   foreground="#a40").grid(row=5, column=0, columnspan=3, sticky="w", **pad)
+
+        self.save()  # keeps a newly made code
 
         self.log = tk.Text(root, height=16, width=90, state="disabled", font=("Consolas", 9))
         self.log.grid(row=2, column=0, sticky="nsew", padx=8, pady=6)
@@ -304,6 +312,8 @@ class Launcher:
 
     def connect(self, ip, user, pw):
         import paramiko
+        if not ip:
+            raise RuntimeError("Type Lindy's address, or press Find Lindy.")
         if not pw:
             raise RuntimeError("type Lindy's password first")
         if not port_open(ip, 22, 3):

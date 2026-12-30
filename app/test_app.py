@@ -150,6 +150,10 @@ class FakeRun:
     def stop(self):
         self.log.append(("run_stop",))
 
+    def kill(self):
+        self.log.append(("run_kill",))
+        self.running = False
+
 
 class AppTest(unittest.TestCase):
     def setUp(self):
@@ -168,6 +172,90 @@ class AppTest(unittest.TestCase):
         time.sleep(lindy_app.MOVE_TIMEOUT + 0.2)
         self.assertEqual(self.robot.calls, [("move", 0.3, 0.0, 0.0), ("move", 0.0, 0.0, 0.0)])
 
+    def test_walking_stop_is_retried_until_lindy_takes_it(self):
+        fails, move = [1, 1], self.robot.move
+
+        def flaky(*v):
+            move(*v)
+            if not any(v) and fails:
+                fails.pop()
+                raise robots.RobotError("timeout")
+        self.robot.move = flaky
+        self.app.move(0.3, 0.0, 0.0)
+        time.sleep(lindy_app.MOVE_TIMEOUT + 0.5)
+        self.assertEqual(self.robot.calls, [("move", 0.3, 0.0, 0.0)] + [("move", 0.0, 0.0, 0.0)] * 3)
+
+    def test_walking_stops_when_the_answer_to_move_is_lost(self):
+        move = self.robot.move
+
+        def lost(*v):
+            move(*v)
+            if any(v):
+                raise robots.RobotError("timeout")
+        self.robot.move = lost
+        with self.assertRaises(robots.RobotError):
+            self.app.move(0.3, 0.0, 0.0)
+        time.sleep(lindy_app.MOVE_TIMEOUT + 0.2)
+        self.assertEqual(self.robot.calls[-1], ("move", 0.0, 0.0, 0.0))
+
+    def test_two_quick_starts_run_one_program(self):
+        self.robot.state = lambda: time.sleep(0.2) or {"version": "1.6.2"}
+        started, refused = [], []
+
+        def fake_run(*a):
+            started.append(a)
+            return FakeRun([])
+
+        def tap():
+            try:
+                self.app.start("motion", None, 5, True)
+            except robots.RobotError as e:
+                refused.append(str(e))
+        with mock.patch.object(runs, "Run", fake_run):
+            taps = [threading.Thread(target=tap) for _ in range(2)]
+            for t in taps:
+                t.start()
+            for t in taps:
+                t.join()
+        self.assertEqual((len(started), len(refused)), (1, 1))
+
+    @unittest.skipIf(sys.platform == "win32", "programs run on Lindy (Linux)")
+    def test_estop_keeps_lindy_in_damping(self):
+        """The real Runner (lindy_sdk_deploy.py) in its own process, holding Lindy when STOP is pressed."""
+        modes = Path(tempfile.mkdtemp()) / "modes"
+        script = textwrap.dedent("""
+            import subprocess, sys
+            from types import SimpleNamespace as NS
+            sys.path.insert(0, %r)
+            import lindy_sdk_deploy as dep
+            subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3); open(%r, 'a').write('child ')"])
+
+            class Lindy:
+                def read(self): return ([0.0] * 23, [0.0] * 23, [0.0] * 23, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)), 0.0
+                def set_target(self, *a): pass
+                def start_sending(self): pass
+                def stop_sending(self): pass
+                def change_mode(self, name):
+                    open(%r, "a").write(name + " ")
+                    return True
+            pose = NS(joint_pos=[0.0] * 23, stiffness=[1.0] * 23, damping=[1.0] * 23)
+            c = NS(robot=NS(cfg=NS(prepare_state=pose)), is_running=False)
+            dep.Runner(Lindy(), c, sys.stdin, hold_only=30, go=True).run()
+        """) % (str(HERE.parent / "training"), str(modes), str(modes))
+
+        def damping():
+            with open(modes, "a") as f:
+                f.write("Damping ")
+        self.robot.estop = damping
+        self.app.run = runs.Run("motion", [sys.executable, "-c", script], HERE, logs=modes.parent)
+        deadline = time.monotonic() + 20
+        while "holding" not in self.app.run.state()["output"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.app.estop()
+        self.assertFalse(self.app.run.running)
+        time.sleep(3.5)  # its child program is dead too
+        self.assertEqual(modes.read_text().split(), ["Custom", "Damping", "Damping"])
+
     def test_a_running_program_owns_the_robot(self):
         self.app.run = FakeRun(self.robot.calls)
         for fn in (lambda: self.app.mode("walking"), lambda: self.app.move(0.2, 0, 0),
@@ -175,7 +263,7 @@ class AppTest(unittest.TestCase):
             with self.assertRaises(robots.RobotError):
                 fn()
         self.app.estop()
-        self.assertEqual(self.robot.calls, [("estop",), ("run_stop",)])  # Damping first, then the program
+        self.assertEqual(self.robot.calls, [("estop",), ("run_kill",), ("estop",)])  # Damping, kill, Damping again
 
     def test_real_runs_need_the_safety_box(self):
         with self.assertRaisesRegex(robots.RobotError, "safety box"):
@@ -263,6 +351,24 @@ class CollectTest(unittest.TestCase):
         self.assertIn("L knee deg: min", text)
         self.assertIn("modes seen: walking", text)
         self.assertIn("battery 80", text)  # unchanged values are listed once
+
+
+class LauncherSettingsTest(unittest.TestCase):
+    def test_code_is_random_and_a_chosen_one_is_kept(self):
+        for name in ("tkinter", "tkinter.messagebox", "tkinter.ttk"):
+            sys.modules.setdefault(name, types.SimpleNamespace(messagebox=None, ttk=None))
+        import lindy_launcher as launcher
+        f = Path(tempfile.mkdtemp()) / "settings.json"
+        with mock.patch.object(launcher, "SETTINGS", f):
+            self.assertRegex(launcher.load_settings()["code"], r"^\d{6}$")
+            self.assertNotEqual(launcher.load_settings()["code"], launcher.load_settings()["code"])
+            f.write_text(json.dumps({"code": "123456", "ip": "10.0.0.2"}))  # the old public default
+            s = launcher.load_settings()
+            self.assertNotEqual(s["code"], "123456")
+            self.assertEqual(s["ip"], "10.0.0.2")
+            for code in ("246810", ""):  # empty: the person chose no code
+                f.write_text(json.dumps({"code": code}))
+                self.assertEqual(launcher.load_settings()["code"], code)
 
 
 class AutostartTest(unittest.TestCase):

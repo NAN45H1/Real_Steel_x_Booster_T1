@@ -84,29 +84,6 @@ class Status:
         os.replace(tmp, self.path)
 
 
-class SafeOutput:
-    """stdout / stderr that never raise: when the app that started this program closes, its terminal goes away
-    and print() would raise mid-run, before Lindy is handed back (found in lindy_rehearsal.py, 2026-12-10)."""
-
-    def __init__(self, inner):
-        self.inner = inner
-
-    def write(self, text):
-        try:
-            return self.inner.write(text)
-        except (OSError, ValueError):
-            return len(text)
-
-    def flush(self):
-        try:
-            self.inner.flush()
-        except (OSError, ValueError):
-            pass
-
-    def __getattr__(self, name):
-        return getattr(self.inner, name)
-
-
 def _suit_stream_class():
     import live_suit
 
@@ -294,7 +271,7 @@ def main(argv=None, sdk=None, lines=None):
     if args.seconds is not None and args.seconds <= 0:
         ap.error("--seconds must be positive")
     lines = lines or sys.stdin
-    sys.stdout, sys.stderr = SafeOutput(sys.stdout), SafeOutput(sys.stderr)
+    sys.stdout, sys.stderr = sdkdep.SafeOutput(sys.stdout), sdkdep.SafeOutput(sys.stderr)
 
     if sdk is None and Path(sys.prefix).resolve() != dep.ROBOT_VENV.resolve():
         py = dep.sim.venv_python(dep.ROBOT_VENV)
@@ -335,13 +312,7 @@ def main(argv=None, sdk=None, lines=None):
         policy.model(torch.zeros(1, 2 * 23 + 6 + 3 + 3 * 23))  # first call is slow: not in Custom mode
         runner = sdkdep.Runner(lindy, controller, lines, None, args.go)
         signal.signal(signal.SIGINT, signal.default_int_handler)
-        try:
-            code = runner.run()
-        except Exception as e:
-            print("\nERROR while Lindy follows: %s: %s. Handing Lindy back." % (type(e).__name__, e), flush=True)
-            if runner.armed:
-                runner._finish()
-            raise
+        code = runner.run()
         if policy.stream_lost:
             print("stopped: suit stream lost (%s)" % policy.stream_lost, flush=True)
         return code

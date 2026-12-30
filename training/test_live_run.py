@@ -230,7 +230,7 @@ class TolerantStreamTests(unittest.TestCase):
             suit.close()
 
     def test_output_that_went_away_does_not_raise(self):
-        import lindy_live_run as lr
+        import lindy_sdk_deploy as sdkdep
 
         class Gone:
             def write(self, t):
@@ -238,7 +238,7 @@ class TolerantStreamTests(unittest.TestCase):
 
             def flush(self):
                 raise OSError(5, "Input/output error")
-        safe = lr.SafeOutput(Gone())
+        safe = sdkdep.SafeOutput(Gone())
         print("Lindy is still followed", file=safe, flush=True)
 
 

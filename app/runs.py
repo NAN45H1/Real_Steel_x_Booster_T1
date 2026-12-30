@@ -113,7 +113,10 @@ class Run:
             # and that is the way in when Lindy's remote doesn't reach the program.
             import pty
             self._tty, child = pty.openpty()
-            self.proc = subprocess.Popen(self.argv, cwd=str(cwd), env=env, stdin=child, stdout=child, stderr=child)
+            # Its own session: kill() reaches its child programs too, and a hangup of the app's terminal doesn't
+            # kill it before it has handed Lindy back.
+            self.proc = subprocess.Popen(self.argv, cwd=str(cwd), env=env, stdin=child, stdout=child, stderr=child,
+                                         start_new_session=True)
             os.close(child)
         self._append("$ %s\n" % " ".join(self.argv))
         threading.Thread(target=self._read, name="run_output", daemon=True).start()
@@ -170,6 +173,17 @@ class Run:
             return
         self._stopping = True
         self.proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
+
+    def kill(self):
+        """End the program and its child programs now, with no hand-back (E-STOP). Returns once it is dead."""
+        if os.name == "nt":
+            self.proc.kill()
+        else:
+            try:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+            except ProcessLookupError:  # it just exited by itself
+                pass
+        self.proc.wait(5)
 
     def state(self):
         with self._lock:
